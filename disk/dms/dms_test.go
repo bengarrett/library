@@ -629,6 +629,7 @@ func TestDiskTypeAndInfo(t *testing.T) {
 	copy(hdr[0:4], "DMS!")
 	binary.BigEndian.PutUint16(hdr[0x08:0x0A], 0xFFFF) // must NOT bleed into Info
 	binary.BigEndian.PutUint16(hdr[0x0A:0x0C], dms.InfoBanner|dms.InfoRegistered)
+	binary.BigEndian.PutUint32(hdr[0x0C:0x10], 788918400) // 1995-01-01 00:00:00 UTC
 	binary.BigEndian.PutUint32(hdr[0x18:0x1C], 901120)
 	binary.BigEndian.PutUint16(hdr[0x28:0x2A], 9) // old wrong diskTypeOff must be ignored
 	binary.BigEndian.PutUint16(hdr[0x32:0x34], uint16(dms.DiskFFS))
@@ -636,9 +637,32 @@ func TestDiskTypeAndInfo(t *testing.T) {
 	got, err := dms.ReadHeader(bytes.NewReader(hdr[:]))
 	be.Err(t, err, nil)
 	be.Equal(t, got.Info, uint32(dms.InfoBanner|dms.InfoRegistered))
+	be.Equal(t, got.Modified.Year(), 1995)
 	be.Equal(t, got.DiskType, dms.DiskFFS)
 	be.Equal(t, got.UnpackedSize, uint32(901120))
 	be.Equal(t, got.DiskSize, uint32(901120))
+}
+
+func TestMultipleFileIDs(t *testing.T) {
+	t.Parallel()
+
+	first := buildDMS(t, trkFileID, modeStore, []byte("first diz"), len("first diz"))
+	second := buildDMS(t, trkFileID, modeStore, []byte("second diz"), len("second diz"))
+	// Append only the second track (skipping its 56-byte archive header).
+	combined := append(append([]byte(nil), first...), second[hdrLen:]...)
+
+	ids, err := dms.ReadFileIDs(bytes.NewReader(combined))
+	be.Err(t, err, nil)
+	be.Equal(t, ids, []string{"first diz", "second diz"})
+
+	one, err := dms.ReadFileID(bytes.NewReader(combined))
+	be.Err(t, err, nil)
+	be.Equal(t, one, "first diz")
+
+	img, err := dms.Read(bytes.NewReader(combined))
+	be.Err(t, err, nil)
+	be.Equal(t, img.FileID, "first diz")
+	be.Equal(t, img.FileIDs, []string{"first diz", "second diz"})
 }
 
 func TestReadDiskTrack(t *testing.T) {

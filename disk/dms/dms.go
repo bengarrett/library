@@ -30,6 +30,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"time"
 
 	"github.com/bengarrett/library/crc16"
 )
@@ -169,18 +170,18 @@ func (d DiskType) String() string {
 
 // Header holds metadata from the DMS archive header.
 type Header struct {
-	Info         uint32   // archive flags (InfoNoZero..InfoFileID)
-	Date         uint32   // creation time as Unix seconds
-	TrackLo      uint16   // first track stored
-	TrackHi      uint16   // last track stored
-	PackedSize   uint32   // total compressed size in bytes
-	UnpackedSize uint32   // total uncompressed size in bytes
-	CPU          uint16   // processor family code
-	CPURev       uint16   // processor revision code
-	Computer     uint16   // Amiga model code
-	OS           uint16   // Kickstart version code
-	DiskType     DiskType // disk format code
-	CreatorVer   uint16   // DMS version in hundredths (e.g. 111 is v1.11)
+	Info         uint32    // archive flags (InfoNoZero..InfoFileID)
+	Modified     time.Time // creation time in UTC, zero if unset
+	TrackLo      uint16    // first track stored
+	TrackHi      uint16    // last track stored
+	PackedSize   uint32    // total compressed size in bytes
+	UnpackedSize uint32    // total uncompressed size in bytes
+	CPU          uint16    // processor family code
+	CPURev       uint16    // processor revision code
+	Computer     uint16    // Amiga model code
+	OS           uint16    // Kickstart version code
+	DiskType     DiskType  // disk format code
+	CreatorVer   uint16    // DMS version in hundredths (e.g. 111 is v1.11)
 	// DiskSize mirrors UnpackedSize (offset 0x30 previously overlapped DiskType at 0x32).
 	//
 	// Deprecated: use UnpackedSize instead.
@@ -198,7 +199,8 @@ type Image struct {
 	Header  Header
 	Data    []byte
 	Banners []string
-	FileID  string
+	FileID  string   // first FILE_ID.DIZ text block found, if any
+	FileIDs []string // all FILE_ID.DIZ text blocks found
 }
 
 const signature = "DMS!"
@@ -215,10 +217,14 @@ func parseHeader(buf [headerSize]byte) (Header, error) {
 	} else {
 		mode = Mode(math.MaxUint8)
 	}
+	var modified time.Time
+	if rawDate := binary.BigEndian.Uint32(buf[dateOff : dateOff+4]); rawDate != 0 {
+		modified = time.Unix(int64(rawDate), 0).UTC()
+	}
 	unpacked := binary.BigEndian.Uint32(buf[unpackedOff : unpackedOff+4])
 	return Header{
 		Info:         uint32(binary.BigEndian.Uint16(buf[infoOff : infoOff+2])),
-		Date:         binary.BigEndian.Uint32(buf[dateOff : dateOff+4]),
+		Modified:     modified,
 		TrackLo:      binary.BigEndian.Uint16(buf[trackLoOff : trackLoOff+2]),
 		TrackHi:      binary.BigEndian.Uint16(buf[trackHiOff : trackHiOff+2]),
 		PackedSize:   binary.BigEndian.Uint32(buf[packedOff : packedOff+4]),
@@ -302,7 +308,8 @@ func readImage(r io.Reader, hdr Header, key *uint16) (*Image, error) {
 		Header:  hdr,
 		Data:    out.disk,
 		Banners: out.banners,
-		FileID:  out.fileID,
+		FileID:  firstFileID(out.fileIDs),
+		FileIDs: out.fileIDs,
 	}, nil
 }
 
@@ -332,20 +339,36 @@ func ReadBanners(r io.Reader) ([]string, error) {
 	return out.banners, nil
 }
 
-// ReadFileID reads the embedded FILE_ID.DIZ text from r.
+// ReadFileID reads the first embedded FILE_ID.DIZ text from r.
 func ReadFileID(r io.Reader) (string, error) {
-	hdr, err := ReadHeader(r)
+	ids, err := ReadFileIDs(r)
 	if err != nil {
 		return "", err
 	}
+	return firstFileID(ids), nil
+}
+
+// ReadFileIDs reads all embedded FILE_ID.DIZ text blocks from r.
+func ReadFileIDs(r io.Reader) ([]string, error) {
+	hdr, err := ReadHeader(r)
+	if err != nil {
+		return nil, err
+	}
 	if hdr.Encrypted() {
-		return "", ErrEncrypted
+		return nil, ErrEncrypted
 	}
 	out, err := textTracks(r, false, true)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return out.fileID, nil
+	return out.fileIDs, nil
+}
+
+func firstFileID(ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[0]
 }
 
 type trackHeader struct {
@@ -437,7 +460,7 @@ func (th *trackHeader) meta() bool {
 // trackCollector gathers decoded text blocks and floppy tracks as the archive is read.
 type trackCollector struct {
 	banners    []string // collected BBS banner text blocks
-	fileID     string   // first FILE_ID.DIZ text block found
+	fileIDs    []string // collected FILE_ID.DIZ text blocks
 	disk       []byte   // unpacked floppy disk image bytes
 	trackBytes int      // uncompressed size of a single disk track
 }
@@ -452,9 +475,7 @@ func (c *trackCollector) add(num uint16, decoded []byte) {
 		return
 	}
 	if num == trackFileID {
-		if c.fileID == "" {
-			c.fileID = string(decoded)
-		}
+		c.fileIDs = append(c.fileIDs, string(decoded))
 		return
 	}
 	c.copy(num, decoded)
@@ -487,7 +508,7 @@ func tracks(r io.Reader, hdr Header, key *uint16) (trackCollector, error) {
 	}
 	out := trackCollector{
 		banners:    nil,
-		fileID:     "",
+		fileIDs:    nil,
 		disk:       nil,
 		trackBytes: trackBytes,
 	}
