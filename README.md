@@ -33,6 +33,7 @@ I created the Library package because I needed a reliable way to handle these ol
 | [zip/expand](zip/expand/expand.go)       | Register   | `.ZIP`         | Expand [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using the Reduce method                                                 |
 | [zip/explode](zip/explode/explode.go)    | Register   | `.ZIP`         | Explode [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using the Implode method                                               |
 | [zip/dcl](zip/dcl/dcl.go)                | Register   | `.ZIP`         | Decompress [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using Method 10 (PKWARE DCL Implode)                                |
+| [zip/zipcrypto](zip/zipcrypto/zipcrypto.go) | Helper  | `.ZIP`         | Decrypt traditional PKWARE ZipCrypto entries exposed via `archive/zip.File.OpenRaw`                                                      |
 | [disk/adf](disk/adf/adf.go)              | Disk       | `.adf`         | [Amiga Disk File](<https://fileformats.archiveteam.org/wiki/ADF_(Amiga)>) OFS and FFS floppy disk image                                  |
 | [disk/cp2](disk/cp2/cp2.go)              | Disk       | `.CP2`         | [SNATCH-IT](https://fileformats.archiveteam.org/wiki/CP2) floppy disk image dumps of Copy II-PC transfers                                |
 | [disk/dms](disk/dms/dms.go)              | Disk       | `.dms`         | [Disk Masher System](https://fileformats.archiveteam.org/wiki/DMS) by SDS Software floppy disk image                                     |
@@ -257,4 +258,4 @@ Reference implementations and decompression libraries used while building or doc
   - **MASH** (by Zdenek Kabelac) — LZRW-based packer with Huffman-coded offsets/lengths, popular for general data and backups. **Medium** — roughly similar size to `lha`'s static decoder.
   - **SQSH** (by John Hendrikx) — Specialized packer tuned for 8-bit Amiga audio samples and tracker modules (delta-encoded DPCM + adaptive coding). **Medium** — straightforward once the sample-delta rules are handled.
   - **SHRI** (by Matthias Meixner) — Older Huffman + LZ packer found on early XPK disks. **Medium–hard** — more stateful with fewer clean reference specs than the others.
-- ZIP - ZipCrypto (traditional PKWARE encryption) and spanned/multi-volume archives. Later non-Deflate methods (Deflate64, BZIP2, LZMA, Zstd, PPMd) are also unsupported by `archive/zip`.
+- ZIP - Spanned/multi-volume archives. Later non-Deflate methods (Deflate64, BZIP2, LZMA, Zstd, PPMd) are also unsupported by `archive/zip`.
