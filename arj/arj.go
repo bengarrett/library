@@ -54,6 +54,56 @@ type Method byte
 // Flag represents bit flags in an ARJ file header.
 type Flag byte
 
+// HostOS identifies the operating system that created an ARJ archive or entry.
+type HostOS byte
+
+const (
+	DOS     HostOS = 0  // MS-DOS
+	PRIMOS  HostOS = 1  // PRIMOS
+	UNIX    HostOS = 2  // UNIX
+	Amiga   HostOS = 3  // Amiga
+	Mac     HostOS = 4  // Macintosh
+	OS2     HostOS = 5  // OS/2
+	AppleGS HostOS = 6  // Apple IIGS
+	AtariST HostOS = 7  // Atari ST
+	NeXT    HostOS = 8  // NeXT
+	VMS     HostOS = 9  // VAX/VMS
+	Win95   HostOS = 10 // Windows 95/98
+	WinNT   HostOS = 11 // Windows NT/2000
+)
+
+// String returns the name of the host operating system.
+func (o HostOS) String() string {
+	switch o {
+	case DOS:
+		return "MS-DOS"
+	case PRIMOS:
+		return "PRIMOS"
+	case UNIX:
+		return "UNIX"
+	case Amiga:
+		return "Amiga"
+	case Mac:
+		return "Mac"
+	case OS2:
+		return "OS/2"
+	case AppleGS:
+		return "Apple IIGS"
+	case AtariST:
+		return "Atari ST"
+	case NeXT:
+		return "NeXT"
+	case VMS:
+		return "VAX/VMS"
+	case Win95:
+		return "Windows 95"
+	case WinNT:
+		return "Windows NT"
+	default:
+		return fmt.Sprintf("unknown(%d)", o)
+	}
+}
+
 const (
 	Stored  Method = 0 // uncompressed
 	Most    Method = 1 // most compression, static huffman and lzss
@@ -84,6 +134,7 @@ type Header struct {
 	Comment        string
 	Method         Method
 	Flags          Flag
+	HostOS         HostOS
 	CompressedSize uint32
 	Size           uint32
 	Modified       time.Time
@@ -122,6 +173,7 @@ func (f *File) Open() (io.ReadCloser, error) {
 type Reader struct {
 	File    []*File // archive entries
 	Comment string  // optional archive comment
+	HostOS  HostOS  // host OS recorded in the main archive header
 }
 
 // NewReader returns a new Reader reading from r, which must have the given size.
@@ -158,6 +210,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	return &Reader{
 		File:    files,
 		Comment: archiveComment,
+		HostOS:  HostOS(header[3]),
 	}, nil
 }
 
@@ -287,6 +340,7 @@ func file(r io.ReaderAt, body []byte, offset, size int64) (*File, int64, error) 
 		Comment:        comment,
 		Method:         Method(body[5]),
 		Flags:          Flag(body[4]),
+		HostOS:         HostOS(body[3]),
 		CompressedSize: compSize,
 		Size:           binary.LittleEndian.Uint32(body[16:20]),
 		Modified: dostime.Local(

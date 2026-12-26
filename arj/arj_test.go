@@ -28,9 +28,11 @@ func TestOpenReader(t *testing.T) {
 	defer r.Close()
 
 	be.Equal(t, len(r.File), 3)
+	be.Equal(t, r.HostOS, arj.DOS)
 
 	for _, entry := range r.File {
 		be.Equal(t, entry.Method, arj.Most)
+		be.Equal(t, entry.HostOS, arj.DOS)
 
 		rc, oErr := entry.Open()
 		be.Err(t, oErr, nil)
@@ -188,4 +190,50 @@ func TestReadComment(t *testing.T) {
 
 	_, err = arj.ReadComment(bytes.NewReader([]byte("not arj")))
 	be.True(t, errors.Is(err, arj.ErrFormat))
+}
+
+func TestHostOS(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		os   arj.HostOS
+		want string
+	}{
+		{arj.DOS, "MS-DOS"},
+		{arj.PRIMOS, "PRIMOS"},
+		{arj.UNIX, "UNIX"},
+		{arj.Amiga, "Amiga"},
+		{arj.Mac, "Mac"},
+		{arj.OS2, "OS/2"},
+		{arj.AppleGS, "Apple IIGS"},
+		{arj.AtariST, "Atari ST"},
+		{arj.NeXT, "NeXT"},
+		{arj.VMS, "VAX/VMS"},
+		{arj.Win95, "Windows 95"},
+		{arj.WinNT, "Windows NT"},
+		{arj.HostOS(99), "unknown(99)"},
+	}
+	for _, tc := range cases {
+		be.Equal(t, tc.os.String(), tc.want)
+	}
+
+	var buf bytes.Buffer
+	mainHdr := make([]byte, 32)
+	mainHdr[0] = 30
+	mainHdr[3] = byte(arj.UNIX)
+	buf.Write(buildARJBlock(mainHdr))
+
+	var fileHdr bytes.Buffer
+	fixed := make([]byte, 30)
+	fixed[0] = 30
+	fixed[3] = byte(arj.Amiga)
+	fileHdr.Write(fixed)
+	fileHdr.WriteString("A.TXT\x00\x00")
+	buf.Write(buildARJBlock(fileHdr.Bytes()))
+	buf.Write([]byte{0x60, 0xEA, 0, 0})
+
+	r, err := arj.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	be.Err(t, err, nil)
+	be.Equal(t, r.HostOS, arj.UNIX)
+	be.Equal(t, r.File[0].HostOS, arj.Amiga)
 }
