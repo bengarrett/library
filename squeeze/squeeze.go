@@ -26,7 +26,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
+	"github.com/bengarrett/library/dostime"
 	"github.com/bengarrett/library/internal/cpm"
 	"github.com/bengarrett/library/rle90"
 )
@@ -41,6 +43,9 @@ const (
 	magic0 = 0x76
 	magic1 = 0xFF
 
+	dateSig = 0xFF77 // optional timestamp extension signature (SQDATE.DOC)
+	dateLen = 8      // length of the optional timestamp extension block
+
 	special  = 256 // Special end-of-file token for Huffman squeeze
 	maxNodes = 257 // Maximum number of Huffman tree nodes
 
@@ -49,8 +54,9 @@ const (
 
 // Header holds metadata from a standalone Squeeze (.?Q?) file header.
 type Header struct {
-	Name     string // original uncompressed filename
-	Checksum uint16 // 16-bit additive checksum of the uncompressed data
+	Name     string    // original uncompressed filename
+	Checksum uint16    // 16-bit additive checksum of the uncompressed data
+	Modified time.Time // optional timestamp extension, zero if absent
 }
 
 // Reader reads uncompressed data from a standalone Squeeze (.?Q?) file.
@@ -97,8 +103,27 @@ func NewReader(r io.Reader) (*Reader, error) {
 	return &Reader{
 		Name:     name,
 		Checksum: checksum,
+		Modified: readTimestamp(br),
 		r:        bytes.NewReader(data),
 	}, nil
+}
+
+// readTimestamp parses the optional 8-byte SQDATE.DOC timestamp trailer
+// immediately following the Huffman stop code.
+func readTimestamp(r io.Reader) time.Time {
+	var ext [dateLen]byte
+	_, err := io.ReadFull(r, ext[:])
+	if err != nil {
+		return time.Time{}
+	}
+	sig := binary.LittleEndian.Uint16(ext[0:2])
+	date := binary.LittleEndian.Uint16(ext[2:4])
+	clock := binary.LittleEndian.Uint16(ext[4:6])
+	sum := binary.LittleEndian.Uint16(ext[6:8])
+	if sig != dateSig || sig+date+clock != sum {
+		return time.Time{}
+	}
+	return dostime.Local(date, clock)
 }
 
 // Read reads uncompressed bytes into p from the stream.

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bengarrett/library/squeeze"
 	"github.com/nalgeon/be"
@@ -145,4 +146,37 @@ func TestErrors(t *testing.T) {
 	_ = binary.Write(&badCount, binary.LittleEndian, int16(300))
 	_, err = squeeze.Read(&badCount)
 	be.Err(t, err, squeeze.ErrTree)
+}
+
+func TestTimestampExtension(t *testing.T) {
+	t.Parallel()
+
+	want := []byte("AAA\x90B")
+	// 1986-07-15 12:30:20 local time in MS-DOS packed date/time format.
+	const (
+		sig   = uint16(0xFF77)
+		date  = uint16(((1986 - 1980) << 9) | (7 << 5) | 15)
+		clock = uint16((12 << 11) | (30 << 5) | (20 / 2))
+	)
+	wantTime := time.Date(1986, time.July, 15, 12, 30, 20, 0, time.Local)
+
+	sq := buildSQFile("DATED.TXT", want, buildRawSqueezed())
+	var ext [8]byte
+	binary.LittleEndian.PutUint16(ext[0:2], sig)
+	binary.LittleEndian.PutUint16(ext[2:4], date)
+	binary.LittleEndian.PutUint16(ext[4:6], clock)
+	sum := sig
+	sum += date
+	sum += clock
+	binary.LittleEndian.PutUint16(ext[6:8], sum)
+
+	r, err := squeeze.NewReader(bytes.NewReader(append(append([]byte{}, sq...), ext[:]...)))
+	be.Err(t, err, nil)
+	be.Equal(t, r.Modified.Equal(wantTime), true)
+
+	// Bad checksum must be ignored (zero time, no error).
+	ext[6] ^= 0xFF
+	r, err = squeeze.NewReader(bytes.NewReader(append(append([]byte{}, sq...), ext[:]...)))
+	be.Err(t, err, nil)
+	be.Equal(t, r.Modified.IsZero(), true)
 }
