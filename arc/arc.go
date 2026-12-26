@@ -66,10 +66,11 @@ const (
 const (
 	special = 0x1A // special archive marker
 
-	infoMethod  = 20 // ARC 6+ and PAK info record method
-	infoLenSize = 2  // byte width of an info record length field
-	commentType = 0  // info record subtype holding archive comments
-	maxMethod   = 11 // highest standard file entry method
+	infoMethod     = 20 // ARC 6+ and PAK archive info record method
+	fileInfoMethod = 21 // ARC 6+/7+ extended file info record method
+	infoLenSize    = 2  // byte width of an info record length field
+	commentType    = 0  // info record subtype holding archive comments
+	maxMethod      = 11 // highest standard file entry method
 
 	headerLen   = 27 // standard header byte length
 	headerXLen  = 23 // old-format header byte length
@@ -86,6 +87,7 @@ type Header struct {
 	Size           uint32    // uncompressed byte length of the file
 	Modified       time.Time // last modified timestamp in local time
 	CRC            uint16    // crc-16 checksum of the uncompressed data
+	Comment        string    // per-file comment from method 21 info records, if present
 }
 
 // File represents a file entry within an ARC archive.
@@ -148,14 +150,12 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		if done {
 			break
 		}
-		if file.Method == infoMethod {
+		if file.Method == infoMethod || file.Method == fileInfoMethod {
 			comment, infoErr := readInfo(io.NewSectionReader(r, offset+infoLenSize, next-offset-infoLenSize))
 			if infoErr != nil {
 				return nil, infoErr
 			}
-			if comment != "" {
-				comments = append(comments, comment)
-			}
+			comments = applyInfo(file.Method, files, comments, comment)
 			offset = next
 			continue
 		}
@@ -213,12 +213,12 @@ func ReadComment(r io.ReadSeeker) (string, error) {
 		if method == 0 {
 			break
 		}
-		if method == infoMethod {
+		if method == infoMethod || method == fileInfoMethod {
 			comment, infoErr := readInfo(r)
 			if infoErr != nil {
 				return "", infoErr
 			}
-			if comment != "" {
+			if method == infoMethod && comment != "" {
 				comments = append(comments, comment)
 			}
 			continue
@@ -233,6 +233,27 @@ func ReadComment(r io.ReadSeeker) (string, error) {
 	}
 
 	return strings.Join(comments, "\n"), nil
+}
+
+func applyInfo(method Method, files []*File, comments []string, comment string) []string {
+	if comment == "" {
+		return comments
+	}
+	if method == infoMethod {
+		return append(comments, comment)
+	}
+	if len(files) > 0 {
+		attachComment(files[len(files)-1], comment)
+	}
+	return comments
+}
+
+func attachComment(f *File, comment string) {
+	if f.Comment == "" {
+		f.Comment = comment
+		return
+	}
+	f.Comment += "\n" + comment
 }
 
 // readInfo reads one ARC info record and returns its text when subtype is commentType.
@@ -308,8 +329,8 @@ func read(r io.ReaderAt, offset, size int64, hasFiles bool) (
 		// clean end of archive marker
 		return nil, offset, true, nil
 	}
-	if method[0] == infoMethod {
-		info, nextOffset, infoErr := readInfoHeader(r, offset, size)
+	if method[0] == infoMethod || method[0] == fileInfoMethod {
+		info, nextOffset, infoErr := readInfoHeader(r, offset, size, Method(method[0]))
 		return info, nextOffset, false, infoErr
 	}
 
@@ -339,8 +360,8 @@ func read(r io.ReaderAt, offset, size int64, hasFiles bool) (
 	return file, nextOffset, false, nil
 }
 
-// readInfoHeader reads the length prefix of a method 20 info record at offset.
-func readInfoHeader(r io.ReaderAt, offset, size int64) (*File, int64, error) {
+// readInfoHeader reads the length prefix of a method 20 or 21 info record at offset.
+func readInfoHeader(r io.ReaderAt, offset, size int64, method Method) (*File, int64, error) {
 	var lenBuf [infoLenSize]byte
 	_, err := r.ReadAt(lenBuf[:], offset)
 	if err != nil {
@@ -353,11 +374,12 @@ func readInfoHeader(r io.ReaderAt, offset, size int64) (*File, int64, error) {
 	}
 	file := &File{
 		Name:           "",
-		Method:         infoMethod,
+		Method:         method,
 		CompressedSize: 0,
 		Size:           0,
 		Modified:       time.Time{},
 		CRC:            0,
+		Comment:        "",
 		offset:         offset + infoLenSize,
 		r:              r,
 		owner:          nil,
@@ -383,6 +405,7 @@ func header(method Method, b []byte) Header {
 		Size:           size,
 		Modified:       dostime.Local(dosDate, dosTime),
 		CRC:            binary.LittleEndian.Uint16(b[21:23]),
+		Comment:        "",
 	}
 }
 

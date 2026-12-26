@@ -293,3 +293,36 @@ func TestReadComment(t *testing.T) {
 	_, err = arc.ReadComment(bytes.NewReader([]byte("not arc")))
 	be.True(t, errors.Is(err, arc.ErrFormat))
 }
+
+func TestFileComment(t *testing.T) {
+	t.Parallel()
+
+	const (
+		marker    = 0x1A
+		fileInfo  = 21
+		cmtSub    = 0
+		fileCmt   = "entry note"
+		cmtRecLen = 1 + len(fileCmt) + 1
+	)
+	var buf bytes.Buffer
+	entry := buildStoredARC("A.TXT", 2, []byte("hi"), arc.CRC16([]byte("hi")))
+	buf.Write(entry[:len(entry)-2])
+	buf.Write([]byte{marker, fileInfo})
+	var l [2]byte
+	binary.LittleEndian.PutUint16(l[:], uint16(cmtRecLen))
+	buf.Write(l[:])
+	buf.WriteByte(cmtSub)
+	buf.WriteString(fileCmt)
+	buf.WriteByte(0)
+	buf.Write([]byte{marker, 0})
+
+	r, err := arc.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	be.Err(t, err, nil)
+	be.Equal(t, r.Comment, "")
+	be.Equal(t, len(r.File), 1)
+	be.Equal(t, r.File[0].Comment, fileCmt)
+
+	got, err := arc.ReadComment(bytes.NewReader(buf.Bytes()))
+	be.Err(t, err, nil)
+	be.Equal(t, got, "")
+}
