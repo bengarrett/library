@@ -161,11 +161,9 @@ func table(lens []byte, tableBits int) (*huffman, error) {
 		return t, nil
 	}
 
-	var next [17]uint32
-	code := uint32(0)
-	for i := 1; i <= maxLen; i++ {
-		code = (code + count[i-1]) << 1
-		next[i] = code
+	next, err := canonicalStarts(count, maxLen)
+	if err != nil {
+		return nil, err
 	}
 
 	for symbol := range n {
@@ -185,14 +183,31 @@ func table(lens []byte, tableBits int) (*huffman, error) {
 			}
 			continue
 		}
-		t.longer(symbol, length, reverse)
+		err = t.longer(symbol, length, reverse)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return t, nil
 }
 
+// canonicalStarts computes starting canonical codes and rejects oversubscribed trees.
+func canonicalStarts(count [17]uint32, maxLen int) ([17]uint32, error) {
+	var next [17]uint32
+	code := uint32(0)
+	for i := 1; i <= maxLen; i++ {
+		code = (code + count[i-1]) << 1
+		if count[i] > (uint32(1)<<i)-code {
+			return next, ErrCorrupt
+		}
+		next[i] = code
+	}
+	return next, nil
+}
+
 // longer adds a code longer than tableBits to the fallback binary tree.
-func (t *huffman) longer(symbol, length int, reverse uint32) {
+func (t *huffman) longer(symbol, length int, reverse uint32) error {
 	if t.left == nil {
 		t.left = make([]int, 1, treeCap)
 		t.right = make([]int, 1, treeCap)
@@ -208,6 +223,9 @@ func (t *huffman) longer(symbol, length int, reverse uint32) {
 			branch = &t.right
 		}
 		next := (*branch)[node]
+		if next < -1 {
+			return ErrCorrupt
+		}
 		if next == -1 {
 			next = len(t.left)
 			t.left = append(t.left, -1)
@@ -218,6 +236,7 @@ func (t *huffman) longer(symbol, length int, reverse uint32) {
 	}
 	t.left[node] = -(symbol + leafBias)
 	t.right[node] = -(symbol + leafBias)
+	return nil
 }
 
 // reverseBits flips the lowest length bits of code end to end.
