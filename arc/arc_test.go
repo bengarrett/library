@@ -1,0 +1,257 @@
+package arc_test
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/bengarrett/library/arc"
+	"github.com/nalgeon/be"
+)
+
+const (
+	testdata  = "../testdata"
+	arc601    = "ARC601.ARC"
+	arcOld    = "ARC_OLD.ARC"
+	arcStored = "ARC_STOR.ARC"
+	arcPacked = "ARC_PACK.ARC"
+	arcSque   = "ARC_SQUE.ARC"
+	arcCru5   = "ARC_CRU5.ARC"
+	arcCru6   = "ARC_CRU6.ARC"
+	arcCru7   = "ARC_CRU7.ARC"
+	arcSquash = "ARC_SQUA.ARC"
+)
+
+func TestReader(t *testing.T) {
+	t.Parallel()
+
+	r, err := arc.OpenReader(filepath.Join(testdata, arc601))
+	be.Err(t, err, nil)
+	defer r.Close()
+
+	be.Equal(t, len(r.Files), 3)
+
+	expected := map[string]struct {
+		size uint32
+		crc  uint16
+	}{
+		"TESTDAT1.TXT": {2009, 0xE60D},
+		"TESTDAT2.TXT": {469, 0xD0AF},
+		"TESTDAT3.TXT": {81410, 0xE2C5},
+	}
+
+	for _, entry := range r.Files {
+		exp, ok := expected[entry.Name]
+		be.True(t, ok)
+		be.Equal(t, entry.Size, exp.size)
+		be.Equal(t, entry.CRC, exp.crc)
+
+		rc, oErr := entry.Open()
+		be.Err(t, oErr, nil)
+		buf, rErr := io.ReadAll(rc)
+		_ = rc.Close()
+		be.Err(t, rErr, nil)
+		be.Equal(t, int64(len(buf)), int64(exp.size))
+	}
+}
+
+func TestMethods(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		file    string
+		method  arc.Method
+		entries int
+	}{
+		{"Old Stored (Method 1)", arcOld, arc.OldStored, 1},
+		{"Stored (Method 2)", arcStored, arc.Stored, 3},
+		{"Packed (Method 3)", arcPacked, arc.Packed, 1},
+		{"Squeezed (Method 4)", arcSque, arc.Squeezed, 1},
+		{"Old Crunched (Method 5)", arcCru5, arc.Crunched5, 1},
+		{"Old Crunched RLE (Method 6)", arcCru6, arc.Crunched6, 1},
+		{"Crunched New Hash (Method 7)", arcCru7, arc.Crunched7, 1},
+		{"Crunched (Method 8)", arc601, arc.Crunched8, 3},
+		{"Squashed (Method 9)", arcSquash, arc.Squashed, 3},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(testdata, tt.file)
+			r, err := arc.OpenReader(path)
+			be.Err(t, err, nil)
+			defer r.Close()
+
+			be.Equal(t, len(r.Files), tt.entries)
+			be.Equal(t, r.Files[0].Method, tt.method)
+
+			dest := t.TempDir()
+			err = r.ExtractAll(dest)
+			be.Err(t, err, nil)
+
+			for _, entry := range r.Files {
+				st, sErr := os.Stat(filepath.Join(dest, entry.Name))
+				be.Err(t, sErr, nil)
+				be.Equal(t, st.Size(), int64(entry.Size))
+			}
+		})
+	}
+}
+
+func BenchmarkCrunched(b *testing.B) {
+	data, err := os.ReadFile(filepath.Join(testdata, arc601))
+	if err != nil {
+		b.Fatal(err)
+	}
+	r, err := arc.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		b.Fatal(err)
+	}
+	// Files[2] is TESTDAT3.TXT (81,410 bytes, Method 8 Crunched).
+	entry := r.Files[2]
+	b.SetBytes(int64(entry.Size))
+	b.ReportAllocs()
+
+	for b.Loop() {
+		rc, oErr := entry.Open()
+		if oErr != nil {
+			b.Fatal(oErr)
+		}
+		_, _ = io.Copy(io.Discard, rc)
+		_ = rc.Close()
+	}
+}
+
+func buildStoredARC(name string, method byte, data []byte, crc uint16) []byte {
+	const (
+		marker    = 0x1A
+		headerLen = 27
+	)
+	var buf bytes.Buffer
+	buf.WriteByte(marker)
+	buf.WriteByte(method)
+
+	var hdr [headerLen]byte
+	copy(hdr[:13], name)
+	size := uint32(min(len(data), math.MaxUint32))
+	binary.LittleEndian.PutUint32(hdr[13:17], size)
+	binary.LittleEndian.PutUint16(hdr[21:23], crc)
+	binary.LittleEndian.PutUint32(hdr[23:27], size)
+	buf.Write(hdr[:])
+	buf.Write(data)
+	buf.WriteByte(marker)
+	buf.WriteByte(0)
+	return buf.Bytes()
+}
+
+func TestErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("InvalidArchive", func(t *testing.T) {
+		t.Parallel()
+		_, err := arc.NewReader(bytes.NewReader([]byte("not an arc")), 10)
+		be.True(t, errors.Is(err, arc.ErrFormat))
+	})
+
+	t.Run("EmptyArchive", func(t *testing.T) {
+		t.Parallel()
+		_, err := arc.NewReader(bytes.NewReader(nil), 0)
+		be.True(t, errors.Is(err, arc.ErrFormat))
+	})
+
+	t.Run("CRCMismatch", func(t *testing.T) {
+		t.Parallel()
+		raw := buildStoredARC("BAD.TXT", byte(arc.Stored), []byte("hello"), 0x1234)
+		r, err := arc.NewReader(bytes.NewReader(raw), int64(len(raw)))
+		be.Err(t, err, nil)
+
+		_, err = r.Files[0].Open()
+		be.True(t, errors.Is(err, arc.ErrCRC))
+	})
+
+	t.Run("UnsupportedMethod", func(t *testing.T) {
+		t.Parallel()
+		payload := []byte("hello")
+		raw := buildStoredARC("UNK.TXT", 19, payload, arc.CRC16(payload))
+		r, err := arc.NewReader(bytes.NewReader(raw), int64(len(raw)))
+		be.Err(t, err, nil)
+
+		_, err = r.Files[0].Open()
+		be.True(t, errors.Is(err, arc.ErrMethod))
+	})
+}
+
+func TestRegisterDecompressor(t *testing.T) {
+	t.Parallel()
+
+	payload := []byte("custom")
+	wantCRC := arc.CRC16(payload)
+	const customMethod = 15
+	raw := buildStoredARC("CUST.TXT", customMethod, []byte("ignored"), wantCRC)
+
+	r, err := arc.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	be.Err(t, err, nil)
+
+	r.RegisterDecompressor(customMethod, func(_ io.Reader) ([]byte, error) {
+		return payload, nil
+	})
+
+	rc, err := r.Files[0].Open()
+	be.Err(t, err, nil)
+	got, err := io.ReadAll(rc)
+	_ = rc.Close()
+	be.Err(t, err, nil)
+	be.Equal(t, string(got), string(payload))
+}
+
+func TestRegisterGlobalDecompressor(t *testing.T) {
+	payload := []byte("global")
+	wantCRC := arc.CRC16(payload)
+	const customMethod = 16
+	raw := buildStoredARC("GLOB.TXT", customMethod, []byte("ignored"), wantCRC)
+
+	arc.RegisterDecompressor(customMethod, func(_ io.Reader) ([]byte, error) {
+		return payload, nil
+	})
+
+	r, err := arc.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	be.Err(t, err, nil)
+
+	rc, err := r.Files[0].Open()
+	be.Err(t, err, nil)
+	got, err := io.ReadAll(rc)
+	_ = rc.Close()
+	be.Err(t, err, nil)
+	be.Equal(t, string(got), string(payload))
+}
+
+func TestExtractTargets(t *testing.T) {
+	t.Parallel()
+
+	r, err := arc.OpenReader(filepath.Join(testdata, arc601))
+	be.Err(t, err, nil)
+	defer r.Close()
+
+	dest := t.TempDir()
+	err = r.ExtractAll(dest, "TESTDAT2.TXT")
+	be.Err(t, err, nil)
+
+	_, err = os.Stat(filepath.Join(dest, "TESTDAT2.TXT"))
+	be.Err(t, err, nil)
+	_, err = os.Stat(filepath.Join(dest, "TESTDAT1.TXT"))
+	be.True(t, errors.Is(err, os.ErrNotExist))
+}
+
+func TestCRC16(t *testing.T) {
+	t.Parallel()
+
+	be.Equal(t, arc.CRC16(nil), uint16(0))
+	be.Equal(t, arc.CRC16([]byte("123456789")), uint16(0xBB3D))
+}

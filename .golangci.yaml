@@ -1,0 +1,54 @@
+version: '2'
+linters:
+  default: all
+  disable:
+    - gosmopolitan # package specific, most retro archives use local time
+    - nlreturn
+    - paralleltest
+    - varnamelen
+    - wsl_v5
+    # retired
+    - exhaustruct
+    - gomodguard
+    - wsl
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+    rules:
+      - linters:
+          - dupl
+          - goconst
+        path: _test\.go$
+  settings:
+    cyclop:
+      max-complexity: 15
+    depguard:
+      rules:
+        main:
+          allow:
+            - $gostd
+            - 'github.com/bengarrett/library'
+            - 'github.com/nalgeon/be'
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      extra:
+        group-params: true
+        clothe-returns: true
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

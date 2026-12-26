@@ -1,0 +1,72 @@
+# Taskfile.dist.yaml
+#
+# Task is a task runner and build tool that aims to be simpler to use.
+# https://taskfile.dev/installation/
+#
+# To see all available tasks:
+# $ task --list
+#
+version: '3'
+
+tasks:
+  default:
+    desc: Task runner for the library package
+    cmds:
+      - task --list-all
+    silent: true
+
+  doc:
+    desc: Generate and browse the documentation
+    cmds:
+      - cmd: |-
+          go list -f '{{"{{.ImportPath}}: {{.Doc}}"}}' ./... 
+      - cmd: pkgsite -http localhost:8090
+    silent: true
+
+  lint:
+    silent: false
+    desc: Format, fix, and lint the code
+    cmds:
+      - cmd: clear
+        platforms: [linux, darwin, freebsd]
+        ignore_error: true
+      - cmd: golangci-lint fmt -c .golangci.yaml
+      - cmd: go fix ./...
+      - cmd: golangci-lint run -c .golangci.yaml
+
+  pkg-patch:
+    aliases:
+      - 'patch'
+    silent: false
+    desc: Patch the out of date dependencies
+    cmds:
+      - cmd: go get -u=patch -x ./...
+      - cmd: go mod verify
+      - cmd: go mod tidy
+
+  pkg-update:
+    aliases:
+      - 'update'
+    silent: false
+    desc: Update the out of date dependencies
+    cmds:
+      - cmd: go get -u -x ./...
+      - cmd: go mod verify
+      - cmd: go mod tidy
+
+  test:
+    desc: Run all tests
+    cmds:
+      - go test -count 1 ./...
+
+  testc:
+    desc: Run all tests with cover
+    cmds:
+      - defer: rm -f coverage.out
+      - go test -count 1 -coverprofile=coverage.out ./...
+      - go tool cover -html=coverage.out
+
+  testr:
+    desc: Run all tests with race detector
+    cmds:
+      - go test -count 1 -race ./...
