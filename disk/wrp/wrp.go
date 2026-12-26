@@ -65,10 +65,23 @@ const (
 	algoRLE                 // 3: RLE only
 )
 
-// Image holds the decompressed 880 KiB Amiga ADF image and optional BBS banner.
+// Image holds the decompressed 880 KiB Amiga ADF image and optional BBS banners.
 type Image struct {
-	Data   []byte // raw 880 KiB Amiga ADF disk data
-	Banner string // optional BBS banner comment from track 0xFFFF
+	Data    []byte   // raw 880 KiB Amiga ADF disk data
+	Banner  string   // first BBS banner comment from track 0xFFFF, if any
+	Banners []string // all BBS banner comments from track 0xFFFF
+}
+
+// addBanner appends a non-empty banner chunk and populates Banner with the first one.
+func (img *Image) addBanner(decoded []byte) {
+	if len(decoded) == 0 {
+		return
+	}
+	text := string(decoded)
+	if img.Banner == "" {
+		img.Banner = text
+	}
+	img.Banners = append(img.Banners, text)
 }
 
 // Open opens and decompresses the named file.
@@ -84,8 +97,9 @@ func Open(name string) (*Image, error) {
 // Read decompresses a stream into an 880 KiB ADF Image.
 func Read(r io.Reader) (*Image, error) {
 	img := &Image{
-		Data:   make([]byte, adfSize),
-		Banner: "",
+		Data:    make([]byte, adfSize),
+		Banner:  "",
+		Banners: nil,
 	}
 
 	var (
@@ -125,7 +139,7 @@ func Read(r io.Reader) (*Image, error) {
 		}
 
 		if h.track == trackBanner {
-			img.Banner = string(decoded)
+			img.addBanner(decoded)
 			continue
 		}
 		side, ok := diskSide(hdr[sideStart : sideStart+3])

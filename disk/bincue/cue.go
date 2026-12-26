@@ -89,6 +89,9 @@ func lineCue(sheet *Sheet, line string) error {
 	}
 
 	switch strings.ToUpper(fields[0]) {
+	// Audio/CD-Text directives (PERFORMER, SONGWRITER, ISRC, PREGAP, POSTGAP,
+	// FLAGS, CDTEXTFILE, etc.) are intentionally ignored: bincue targets data
+	// disc images, whose metadata lives in the ISO 9660 PVD.
 	case "FILE":
 		fe, err := lineFile(line)
 		if err != nil {

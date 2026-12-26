@@ -44,6 +44,7 @@ func TestReadTracksAndBanner(t *testing.T) {
 	img, err := wrp.Read(&stream)
 	be.Err(t, err, nil)
 	be.Equal(t, img.Banner, "Amiga BBS Banner")
+	be.Equal(t, img.Banners, []string{"Amiga BBS Banner"})
 	be.Equal(t, len(img.Data), 80*2*11*512)
 	be.Equal(t, img.Data[0:4], []byte{'D', 'O', 'S', 1})
 
@@ -145,6 +146,11 @@ func TestReadBanners(t *testing.T) {
 		got, err := wrp.ReadBanners(bytes.NewReader(stream.Bytes()))
 		be.Err(t, err, nil)
 		be.Equal(t, got, []string{"first", "second"})
+
+		img, err := wrp.Read(bytes.NewReader(stream.Bytes()))
+		be.Err(t, err, nil)
+		be.Equal(t, img.Banner, "first")
+		be.Equal(t, img.Banners, []string{"first", "second"})
 	})
 
 	t.Run("skip on non-seeker", func(t *testing.T) {

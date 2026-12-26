@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/bengarrett/library/disk/bincue"
@@ -25,6 +27,11 @@ func TestReadFromBinCue(t *testing.T) {
 	iso, err := iso9660.NewReader(bin, bin.Size())
 	be.Err(t, err, nil)
 	be.Equal(t, iso.Volume, "TESTDISC")
+	be.Equal(t, strings.HasPrefix(iso.Preparer, "XORRISO-"), true)
+	be.Equal(t, iso.Created, time.Date(2026, time.December, 15, 10, 23, 38, 0, time.UTC))
+	be.Equal(t, iso.Modified, time.Date(2026, time.December, 15, 10, 23, 38, 0, time.UTC))
+	be.Equal(t, iso.Expires.IsZero(), true)
+	be.Equal(t, iso.Effective.IsZero(), true)
 	be.Equal(t, len(iso.File), 2)
 
 	for _, f := range iso.File {

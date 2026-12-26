@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -40,6 +41,21 @@ const (
 	magicEnd       = 6       // end offset of identifier
 	volIDStart     = 40      // start offset of volume identifier
 	volIDEnd       = 72      // end offset of volume identifier
+	sysIDStart     = 8       // start offset of system identifier
+	sysIDEnd       = 40      // end offset of system identifier
+	volSetStart    = 190     // start offset of volume set identifier
+	volSetEnd      = 318     // end offset of volume set identifier
+	pubStart       = 318     // start offset of publisher identifier
+	pubEnd         = 446     // end offset of publisher identifier
+	prepStart      = 446     // start offset of data preparer identifier
+	prepEnd        = 574     // end offset of data preparer identifier
+	appStart       = 574     // start offset of application identifier
+	appEnd         = 702     // end offset of application identifier
+	createdStart   = 813     // volume creation date and time (17 bytes)
+	modifiedStart  = 830     // volume modification date and time (17 bytes)
+	expiresStart   = 847     // volume expiration date and time (17 bytes)
+	effectiveStart = 864     // volume effective date and time (17 bytes)
+	pvdDateLen     = 17      // byte length of a PVD timestamp
 	escapeStart    = 88      // start offset of Joliet escape sequence
 	escapeEnd      = 91      // end offset of Joliet escape sequence
 	rootRecStart   = 156     // offset of root directory record
@@ -85,8 +101,17 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the files in an ISO 9660 image.
 type Reader struct {
-	File   []*File // files discovered in the image
-	Volume string  // volume identifier from the descriptor
+	File        []*File   // files discovered in the image
+	Volume      string    // volume identifier from the descriptor
+	SystemID    string    // system identifier from the primary descriptor
+	VolumeSet   string    // volume set identifier
+	Publisher   string    // publisher identifier
+	Preparer    string    // data preparer identifier
+	Application string    // application identifier
+	Created     time.Time // volume creation timestamp in UTC, zero if unset
+	Modified    time.Time // volume modification timestamp in UTC, zero if unset
+	Expires     time.Time // volume expiration timestamp in UTC, zero if unset
+	Effective   time.Time // volume effective timestamp in UTC, zero if unset
 }
 
 // ReadCloser is a Reader that must be closed when no longer needed.
@@ -154,16 +179,34 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	}
 
 	return &Reader{
-		File:   w.files,
-		Volume: desc.id,
+		File:        w.files,
+		Volume:      desc.id,
+		SystemID:    desc.systemID,
+		VolumeSet:   desc.volumeSet,
+		Publisher:   desc.publisher,
+		Preparer:    desc.preparer,
+		Application: desc.application,
+		Created:     desc.created,
+		Modified:    desc.modified,
+		Expires:     desc.expires,
+		Effective:   desc.effective,
 	}, nil
 }
 
 type descriptor struct {
-	lba    uint32 // logical block address of the root directory
-	size   uint32 // byte length of the root directory
-	id     string // volume identifier string
-	joliet bool   // true when Joliet UTF-16BE filenames are used
+	lba         uint32    // logical block address of the root directory
+	size        uint32    // byte length of the root directory
+	id          string    // volume identifier string
+	systemID    string    // system identifier string
+	volumeSet   string    // volume set identifier string
+	publisher   string    // publisher identifier string
+	preparer    string    // data preparer identifier string
+	application string    // application identifier string
+	created     time.Time // volume creation timestamp
+	modified    time.Time // volume modification timestamp
+	expires     time.Time // volume expiration timestamp
+	effective   time.Time // volume effective timestamp
+	joliet      bool      // true when Joliet UTF-16BE filenames are used
 }
 
 // descriptors reads volume descriptors starting at firstSector and returns the root directory info.
@@ -190,6 +233,7 @@ func descriptors(r io.ReaderAt, size int64) (descriptor, error) {
 				desc.lba = binary.LittleEndian.Uint32(buf[rootRecStart+2 : rootRecStart+6])
 				desc.size = binary.LittleEndian.Uint32(buf[rootRecStart+10 : rootRecStart+14])
 				desc.id = trimID(string(buf[volIDStart:volIDEnd]))
+				readPVDMeta(&desc, &buf)
 			}
 		case suppType:
 			if jolietEscape(buf[escapeStart:escapeEnd]) {
@@ -212,6 +256,53 @@ func descriptors(r io.ReaderAt, size int64) (descriptor, error) {
 		return descriptor{}, ErrFormat
 	}
 	return desc, nil
+}
+
+// readPVDMeta populates optional descriptive fields and timestamps from a primary descriptor.
+func readPVDMeta(desc *descriptor, buf *[sectorSize]byte) {
+	desc.systemID = trimID(string(buf[sysIDStart:sysIDEnd]))
+	desc.volumeSet = trimID(string(buf[volSetStart:volSetEnd]))
+	desc.publisher = trimID(string(buf[pubStart:pubEnd]))
+	desc.preparer = trimID(string(buf[prepStart:prepEnd]))
+	desc.application = trimID(string(buf[appStart:appEnd]))
+	desc.created = pvdDate(buf[createdStart : createdStart+pvdDateLen])
+	desc.modified = pvdDate(buf[modifiedStart : modifiedStart+pvdDateLen])
+	desc.expires = pvdDate(buf[expiresStart : expiresStart+pvdDateLen])
+	desc.effective = pvdDate(buf[effectiveStart : effectiveStart+pvdDateLen])
+}
+
+// pvdDate parses a 17-byte ECMA-119 volume timestamp (YYYYMMDDHHMMSScc + tz byte) in UTC.
+func pvdDate(b []byte) time.Time {
+	if len(b) < pvdDateLen {
+		return time.Time{}
+	}
+	const digitsLen = 16
+	s := string(b[:digitsLen])
+	if s == "0000000000000000" || strings.Trim(s, "\x00 ") == "" {
+		return time.Time{}
+	}
+	const (
+		layout    = "20060102150405"
+		centiToNS = 10_000_000
+	)
+	base, err := time.Parse(layout, s[:len(layout)])
+	if err != nil {
+		return time.Time{}
+	}
+	centi, err := strconv.Atoi(s[len(layout):digitsLen])
+	if err != nil {
+		return time.Time{}
+	}
+	tz := int(b[digitsLen])
+	if tz >= signBit {
+		tz -= byteMod
+	}
+	loc := time.FixedZone("", tz*tzMinutes*secPerMin)
+	return time.Date(
+		base.Year(), base.Month(), base.Day(),
+		base.Hour(), base.Minute(), base.Second(),
+		centi*centiToNS, loc,
+	).UTC()
 }
 
 // trimID strips leading and trailing spaces and null bytes from a volume identifier.
