@@ -230,6 +230,7 @@ func Decode(data []byte) ([]byte, error) {
 }
 
 func decode(data []byte) (*Image, error) {
+	// Don't verify CRCs; older and patched TD0 files can still decode cleanly with bad ones.
 	header, err := ReadHeader(data)
 	if err != nil {
 		return nil, err

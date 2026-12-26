@@ -480,6 +480,8 @@ func tracks(r io.Reader, hdr Header, key *uint16) (trackCollector, error) {
 		if !ok {
 			break
 		}
+		// Don't reject tracks on bad usum; real-world dumps and patched banners often have wrong checksums.
+		// key.go still checks usum when testing decryption keys.
 		out.add(th.num, decoded)
 	}
 

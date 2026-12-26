@@ -23,10 +23,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/bengarrett/library/dostime"
+	"github.com/bengarrett/library/safepath"
 )
 
 var (
@@ -211,8 +211,8 @@ func (r *Reader) ExtractAll(dst string, targets ...string) error {
 		if len(want) > 0 && !want[f.Name] {
 			continue
 		}
-		name := strings.TrimPrefix(path.Clean("/"+f.Name), "/")
-		if name == "" || name == "." {
+		name := safepath.Clean(f.Name)
+		if name == "" {
 			continue
 		}
 		if dir := filepath.Dir(name); dir != "." {
