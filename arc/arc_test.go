@@ -326,3 +326,54 @@ func TestFileComment(t *testing.T) {
 	be.Err(t, err, nil)
 	be.Equal(t, got, "")
 }
+
+func TestSkipInfoRecords(t *testing.T) {
+	t.Parallel()
+
+	const (
+		marker  = 0x1A
+		osInfo  = 22
+		resInfo = 29
+		cmtText = "after os info"
+	)
+	writeInfo := func(dst *bytes.Buffer, method, subtype byte, payload string) {
+		dst.Write([]byte{marker, method})
+		var l [2]byte
+		recLen := uint16(min(1+len(payload)+1, math.MaxUint16))
+		binary.LittleEndian.PutUint16(l[:], recLen)
+		dst.Write(l[:])
+		dst.WriteByte(subtype)
+		dst.WriteString(payload)
+		dst.WriteByte(0)
+	}
+
+	var buf bytes.Buffer
+	// Method 22 (OS info) and reserved method 29 with subtype 0 must be skipped cleanly,
+	// without corrupting offsets or leaking their payloads as comments.
+	writeInfo(&buf, osInfo, 0, "MSDOS")
+	writeInfo(&buf, resInfo, 0, "RESERVED")
+	entry := buildStoredARC("A.TXT", byte(arc.Stored), []byte("hi"), arc.CRC16([]byte("hi")))
+	buf.Write(entry[:len(entry)-2])
+	writeInfo(&buf, 20, 0, cmtText)
+	buf.Write([]byte{marker, 0})
+
+	r, err := arc.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	be.Err(t, err, nil)
+	be.Equal(t, len(r.File), 1)
+	be.Equal(t, r.File[0].Name, "A.TXT")
+	be.Equal(t, r.Comment, cmtText)
+
+	got, err := arc.ReadComment(bytes.NewReader(buf.Bytes()))
+	be.Err(t, err, nil)
+	be.Equal(t, got, cmtText)
+
+	// Truncated info record in ReadComment returns ErrFormat.
+	bad := []byte{marker, osInfo, 0}
+	_, err = arc.ReadComment(bytes.NewReader(bad))
+	be.True(t, errors.Is(err, arc.ErrFormat))
+
+	// Zero-length info record in ReadComment returns ErrFormat.
+	zero := []byte{marker, osInfo, 0, 0}
+	_, err = arc.ReadComment(bytes.NewReader(zero))
+	be.True(t, errors.Is(err, arc.ErrFormat))
+}

@@ -70,6 +70,7 @@ const (
 
 	infoMethod     = 20 // ARC 6+ and PAK archive info record method
 	fileInfoMethod = 21 // ARC 6+/7+ extended file info record method
+	maxInfoMethod  = 29 // highest ARC 6+/7+ informational record method (20-29)
 	infoLenSize    = 2  // byte width of an info record length field
 	commentType    = 0  // info record subtype holding archive comments
 	maxMethod      = 11 // highest standard file entry method
@@ -161,7 +162,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 			offset = next
 			continue
 		}
-		// Skip other ARC 7.x informational records (methods 21-29).
+		// Skip other ARC 6+/7+ informational records (methods 22-29).
 		if file.Method < infoMethod {
 			files = append(files, file)
 		}
@@ -225,6 +226,13 @@ func ReadComment(r io.ReadSeeker) (string, error) {
 			}
 			continue
 		}
+		if isInfoMethod(Method(method)) {
+			err = skipInfo(r)
+			if err != nil {
+				return "", err
+			}
+			continue
+		}
 		if method > maxMethod {
 			return "", ErrFormat
 		}
@@ -280,6 +288,29 @@ func readInfo(r io.Reader) (string, error) {
 	return string(bytes.TrimRight(buf[1:], "\x00")), nil
 }
 
+// isInfoMethod reports whether m is an ARC 6+/7+ length-prefixed info record (20-29).
+func isInfoMethod(m Method) bool {
+	return m >= infoMethod && m <= maxInfoMethod
+}
+
+// skipInfo seeks past one ARC info record (methods 20-29).
+func skipInfo(r io.ReadSeeker) error {
+	var lenBuf [infoLenSize]byte
+	_, err := io.ReadFull(r, lenBuf[:])
+	if err != nil {
+		return ErrFormat
+	}
+	size := int64(binary.LittleEndian.Uint16(lenBuf[:]))
+	if size == 0 {
+		return ErrFormat
+	}
+	_, err = r.Seek(size, io.SeekCurrent)
+	if err != nil {
+		return fmt.Errorf(format, "seek info", err)
+	}
+	return nil
+}
+
 // skipEntry seeks past one file entry header and its compressed data.
 func skipEntry(r io.ReadSeeker, method byte) error {
 	length := headerLen
@@ -331,7 +362,7 @@ func read(r io.ReaderAt, offset, size int64, hasFiles bool) (
 		// clean end of archive marker
 		return nil, offset, true, nil
 	}
-	if method[0] == infoMethod || method[0] == fileInfoMethod {
+	if isInfoMethod(Method(method[0])) {
 		info, nextOffset, infoErr := readInfoHeader(r, offset, size, Method(method[0]))
 		return info, nextOffset, false, infoErr
 	}
@@ -362,7 +393,7 @@ func read(r io.ReaderAt, offset, size int64, hasFiles bool) (
 	return file, nextOffset, false, nil
 }
 
-// readInfoHeader reads the length prefix of a method 20 or 21 info record at offset.
+// readInfoHeader reads the length prefix of an info record (methods 20-29) at offset.
 func readInfoHeader(r io.ReaderAt, offset, size int64, method Method) (*File, int64, error) {
 	var lenBuf [infoLenSize]byte
 	_, err := r.ReadAt(lenBuf[:], offset)
