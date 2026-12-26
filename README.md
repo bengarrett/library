@@ -28,7 +28,7 @@ I created the Library package because I needed a reliable way to handle these ol
 | [squeeze](squeeze/squeeze.go)            | Compressed | `.?Q?`         | [Squeeze](https://fileformats.archiveteam.org/wiki/Squeeze) files                                                                        |
 | [szdd](szdd/szdd.go)                     | Compressed | `.??_`         | [SZDD](https://fileformats.archiveteam.org/wiki/MS-DOS_installation_compression) files made with `COMPRESS.EXE` for MS-DOS 5+            |
 | [pklite](pklite/pklite.go)               | Compressed | `.COM`, `.EXE` | [PKLITE](https://fileformats.archiveteam.org/wiki/PKLITE) by PKWARE compressed DOS executables                                           |
-| [xpk](xpk/xpk.go)                        | Compressed |                | Amiga [XPK](https://fileformats.archiveteam.org/wiki/XPK) containers: GZIP and NONE                                                      |
+| [xpk](xpk/xpk.go)                        | Compressed |                | Amiga [XPK](https://fileformats.archiveteam.org/wiki/XPK) containers: GZIP, BZP2, and NONE                                               |
 | [zip/unshrink](zip/unshrink/unshrink.go) | Register   | `.ZIP`         | Unshrink [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using the Shrink method                                               |
 | [zip/expand](zip/expand/expand.go)       | Register   | `.ZIP`         | Expand [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using the Reduce method                                                 |
 | [zip/explode](zip/explode/explode.go)    | Register   | `.ZIP`         | Explode [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using the Implode method                                               |
@@ -231,3 +231,4 @@ Combine or interchange these with Library to give your applications even wider a
 #### Enhancements to existing packages
 
 - SFX - Self-extracting support for ARJ, LHA, and ARC by scanning past the leading executable stub.
+- ZIP - ZipCrypto (traditional PKWARE encryption), spanned/multi-volume archives, and registering method 10 (PKWARE DCL Implode via `dcl`). Later non-Deflate methods (Deflate64, BZIP2, LZMA, Zstd, PPMd) are also unsupported by `archive/zip`.

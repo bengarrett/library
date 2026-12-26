@@ -2,7 +2,7 @@
 //
 // The name XPK is derived from [eXternal PacKer]. The format
 // can pack using any number of compression schemes, and this implementation
-// supports GZIP and NONE.
+// supports GZIP, BZP2, and NONE.
 //
 // The core of this package was prompted using Gemini 4 Neon in December 2026.
 // I have then reviewed, documented, and refactored when needed.
@@ -12,6 +12,7 @@ package xpk
 
 import (
 	"bytes"
+	"compress/bzip2"
 	"compress/zlib"
 	"encoding/binary"
 	"errors"
@@ -50,8 +51,9 @@ const (
 type Packer string
 
 const (
-	PackerNone Packer = "NONE" // uncompressed data
-	PackerGzip Packer = "GZIP" // zlib deflate compression
+	PackerNone  Packer = "NONE" // uncompressed data
+	PackerGzip  Packer = "GZIP" // zlib deflate compression
+	PackerBzip2 Packer = "BZP2" // bzip2 compression
 )
 
 // Header describes an XPKF container.
@@ -111,7 +113,7 @@ type chunkHeader struct {
 
 // Open unpacks the file and returns a reader for the original data.
 func (r *Reader) Open() (io.ReadCloser, error) {
-	if r.Packer != PackerGzip && r.Packer != PackerNone {
+	if r.Packer != PackerGzip && r.Packer != PackerBzip2 && r.Packer != PackerNone {
 		return nil, fmt.Errorf("%w: %s", ErrPacker, r.Packer)
 	}
 
@@ -161,14 +163,20 @@ func (r *Reader) unpack(dst *bytes.Buffer, src io.Reader, kind byte) error {
 		return nil
 
 	case chunkPack:
-		if r.Packer == PackerNone {
+		switch r.Packer {
+		case PackerNone:
 			_, err := io.Copy(dst, src)
 			if err != nil {
 				return fmt.Errorf(format, "copy chunk", err)
 			}
 			return nil
+		case PackerGzip:
+			return copyZlib(dst, src)
+		case PackerBzip2:
+			return copyBzip2(dst, src)
+		default:
+			return fmt.Errorf("%w: %s", ErrPacker, r.Packer)
 		}
-		return copyZlib(dst, src)
 
 	default:
 		return fmt.Errorf("%w: unknown chunk kind %d", ErrCorrupt, kind)
@@ -200,6 +208,18 @@ func (r *Reader) read(pos int64, long bool) (chunkHeader, bool, error) {
 		length = int64(binary.BigEndian.Uint32(buf[4:8]))
 	}
 	return chunkHeader{kind: buf[0], length: length, size: size}, true, nil
+}
+
+// copyBzip2 unpacks a single bzip2 chunk into dst.
+func copyBzip2(dst *bytes.Buffer, src io.Reader) error {
+	n, err := io.Copy(dst, io.LimitReader(bzip2.NewReader(src), maxChunk+1))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrCorrupt, err)
+	}
+	if n > maxChunk {
+		return ErrCorrupt
+	}
+	return nil
 }
 
 // copyZlib unpacks a single zlib chunk into dst.

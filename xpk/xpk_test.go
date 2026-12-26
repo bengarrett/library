@@ -149,6 +149,45 @@ func TestGzipLongHeader(t *testing.T) {
 	}
 }
 
+func TestBzip2(t *testing.T) {
+	t.Parallel()
+	want := []byte("hello xpk bzip2!")
+	packed := []byte{
+		0x42, 0x5a, 0x68, 0x31, 0x31, 0x41, 0x59, 0x26, 0x53, 0x59, 0x65, 0x7e,
+		0x42, 0xb7, 0x00, 0x00, 0x03, 0x19, 0x80, 0x60, 0x00, 0x10, 0x00, 0x12,
+		0x6c, 0xc0, 0x50, 0x20, 0x00, 0x22, 0x98, 0xd0, 0x0d, 0x08, 0x06, 0x80,
+		0x26, 0xc6, 0x0a, 0x82, 0x2f, 0x7d, 0xa6, 0x8f, 0x0b, 0xb9, 0x22, 0x9c,
+		0x28, 0x48, 0x32, 0xbf, 0x21, 0x5b, 0x80,
+	}
+	wantLen := uint32(min(len(want), math.MaxUint32))
+	archive := buildTestXPK("BZP2", 0, wantLen, []testChunk{
+		{ctype: chunkPack, data: packed, ulen: wantLen},
+		{ctype: chunkEnd, data: nil, ulen: 0},
+	})
+
+	xr, err := xpk.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		t.Fatalf("NewReader: %v", err)
+	}
+	if xr.Packer != xpk.PackerBzip2 {
+		t.Fatalf("packer = %q, want BZP2", xr.Packer)
+	}
+
+	rc, err := xr.Open()
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer rc.Close()
+
+	got, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	t.Parallel()
 
@@ -202,6 +241,21 @@ func TestErrors(t *testing.T) {
 	t.Run("corrupt zlib", func(t *testing.T) {
 		t.Parallel()
 		archive := buildTestXPK("GZIP", 0, 4, []testChunk{
+			{ctype: chunkPack, data: []byte{0x00, 0x01, 0x02, 0x03}, ulen: 4},
+		})
+		xr, err := xpk.NewReader(bytes.NewReader(archive), int64(len(archive)))
+		if err != nil {
+			t.Fatalf("NewReader: %v", err)
+		}
+		_, err = xr.Open()
+		if !errors.Is(err, xpk.ErrCorrupt) {
+			t.Errorf("got %v, want %v", err, xpk.ErrCorrupt)
+		}
+	})
+
+	t.Run("corrupt bzip2", func(t *testing.T) {
+		t.Parallel()
+		archive := buildTestXPK("BZP2", 0, 4, []testChunk{
 			{ctype: chunkPack, data: []byte{0x00, 0x01, 0x02, 0x03}, ulen: 4},
 		})
 		xr, err := xpk.NewReader(bytes.NewReader(archive), int64(len(archive)))
