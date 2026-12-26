@@ -1,6 +1,10 @@
 package arj
 
-import "io"
+import (
+	"io"
+
+	"github.com/bengarrett/library/internal/lzh"
+)
 
 const (
 	maxLenBits  = 7    // maximum extra bits for match length
@@ -16,19 +20,19 @@ func fastest(r io.Reader, size int) ([]byte, error) {
 		return nil, nil
 	}
 
-	br := newBitReader(r)
+	br := lzh.NewBitReader(r)
 	window := make([]byte, arjWinSize)
 	winPos := 0
 	out := make([]byte, 0, min(size, maxCap))
 
 	for len(out) < size {
-		length := br.length()
-		if br.pastEOF {
+		length := arjLength(br)
+		if br.PastEOF() {
 			return nil, io.ErrUnexpectedEOF
 		}
 		if length == 0 {
-			b := byte(br.next(literalBits) & byteMask)
-			if br.pastEOF {
+			b := byte(br.Read(literalBits) & byteMask)
+			if br.PastEOF() {
 				return nil, io.ErrUnexpectedEOF
 			}
 			out = append(out, b)
@@ -37,8 +41,8 @@ func fastest(r io.Reader, size int) ([]byte, error) {
 			continue
 		}
 
-		dist := br.distance()
-		if br.pastEOF {
+		dist := arjDistance(br)
+		if br.PastEOF() {
 			return nil, io.ErrUnexpectedEOF
 		}
 		out, winPos = copyMatch(out, window, winPos, dist, length+threshold-1, size)
@@ -47,24 +51,24 @@ func fastest(r io.Reader, size int) ([]byte, error) {
 	return out, nil
 }
 
-// length reads a variable-length code, returning 0 for a literal byte or a match length offset.
-func (b *bitReader) length() int {
+// arjLength reads a variable-length code, returning 0 for a literal byte or a match length offset.
+func arjLength(b *lzh.BitReader) int {
 	var width uint
-	for width < maxLenBits && b.next(1) != 0 {
+	for width < maxLenBits && b.Read(1) != 0 {
 		width++
 	}
 	if width == 0 {
 		return 0
 	}
-	return int(b.next(width)) + (1 << width) - 1
+	return int(b.Read(width)) + (1 << width) - 1
 }
 
-// distance reads a variable length match distance offset.
-func (b *bitReader) distance() int {
+// arjDistance reads a variable length match distance offset.
+func arjDistance(b *lzh.BitReader) int {
 	width := uint(minDistBits)
-	for width < maxDistBits && b.next(1) != 0 {
+	for width < maxDistBits && b.Read(1) != 0 {
 		width++
 	}
 	base := ((1 << (width - minDistBits)) - 1) << minDistBits
-	return int(b.next(width)) + base
+	return int(b.Read(width)) + base
 }

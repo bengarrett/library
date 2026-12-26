@@ -1,7 +1,11 @@
 //nolint:gochecknoinits,gochecknoglobals
 package lha
 
-import "io"
+import (
+	"io"
+
+	"github.com/bengarrett/library/internal/lzh"
+)
 
 const (
 	// Sliding window.
@@ -163,10 +167,10 @@ func (t *lh1Tree) update(symbol int) {
 }
 
 // decode reads the next literal or length symbol from br and updates the tree.
-func (t *lh1Tree) decode(br *bitReader) int {
+func (t *lh1Tree) decode(br *lzh.BitReader) int {
 	symbol := t.child[treeRoot]
 	for symbol < treeSize {
-		symbol += int(br.read(1))
+		symbol += int(br.Read(1))
 		symbol = t.child[symbol]
 	}
 	symbol -= treeSize
@@ -175,12 +179,12 @@ func (t *lh1Tree) decode(br *bitReader) int {
 }
 
 // decodePos decodes a 12-bit match distance using the LZHUF prefix tables.
-func decodePos(br *bitReader) int {
-	bits := br.read(byteBits)
+func decodePos(br *lzh.BitReader) int {
+	bits := br.Read(byteBits)
 	high := int(posCodes[bits]) << posShift
 	extra := uint(posLens[bits]) - lenBias
 	for range extra {
-		bits = (bits << 1) | br.read(1)
+		bits = (bits << 1) | br.Read(1)
 	}
 	return high | int(bits&posMask)
 }
@@ -197,13 +201,13 @@ func decodeLH1(r io.Reader, size int) ([]byte, error) {
 	}
 	pos := 0
 
-	br := newBitReader(r)
+	br := lzh.NewBitReader(r)
 	tree := newTree()
 	out := make([]byte, 0, min(size, preCap))
 
 	for len(out) < size {
 		symbol := tree.decode(br)
-		if br.pastEOF {
+		if br.PastEOF() {
 			return nil, io.ErrUnexpectedEOF
 		}
 		if symbol >= 0 && symbol < literals {
@@ -215,7 +219,7 @@ func decodeLH1(r io.Reader, size int) ([]byte, error) {
 		}
 
 		distance := decodePos(br)
-		if br.pastEOF {
+		if br.PastEOF() {
 			return nil, io.ErrUnexpectedEOF
 		}
 		length := symbol - literals + threshold

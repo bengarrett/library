@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/bengarrett/library/internal/cpm"
 	"github.com/bengarrett/library/rle90"
 )
 
@@ -112,11 +113,7 @@ func (r *Reader) Close() error {
 
 // Checksum calculates the 16-bit unsigned byte sum used by Squeeze files.
 func Checksum(data []byte) uint16 {
-	var sum uint16
-	for _, b := range data {
-		sum += uint16(b)
-	}
-	return sum
+	return cpm.Checksum(data)
 }
 
 // Read decompresses a raw Huffman plus RLE90 squeezed stream,
@@ -221,19 +218,12 @@ func decodeSymbol(br io.ByteReader, nodes []huffNode, chr *byte, pos *int) (int1
 
 // nullString reads a null terminated 7-bit ASCII filename from br.
 func nullString(br *bufio.Reader) (string, error) {
-	const maximum = 256
-	const mask = 0x7F
-	var name bytes.Buffer
-	for range maximum {
-		b, err := br.ReadByte()
-		if err != nil {
-			return "", fmt.Errorf(format, "read byte", err)
-		}
-		if b == 0 {
-			return name.String(), nil
-		}
-		name.WriteByte(b & mask)
+	name, err := cpm.NullString(br)
+	if errors.Is(err, cpm.ErrFormat) {
+		return "", ErrFormat
 	}
-
-	return "", ErrFormat
+	if err != nil {
+		return "", fmt.Errorf(format, "read filename", err)
+	}
+	return name, nil
 }

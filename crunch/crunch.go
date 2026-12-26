@@ -28,6 +28,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/bengarrett/library/internal/cpm"
 	"github.com/bengarrett/library/rle90"
 )
 
@@ -162,11 +163,7 @@ func (r *Reader) Close() error {
 
 // Checksum calculates the 16-bit unsigned byte sum used by Crunch files.
 func Checksum(data []byte) uint16 {
-	var sum uint16
-	for _, b := range data {
-		sum += uint16(b)
-	}
-	return sum
+	return cpm.Checksum(data)
 }
 
 // bitReader reads a file a few bits at a time instead of whole bytes.
@@ -399,20 +396,14 @@ func decode(br *bufio.Reader) ([]byte, error) {
 // null reads a null-terminated filename,
 // clearing bit 7 as used for attribute flags on CP/M.
 func null(br *bufio.Reader) (string, error) {
-	const maxNameLen = 256
-	const asciiMask = 0x7F
-	var name bytes.Buffer
-	for range maxNameLen {
-		b, err := br.ReadByte()
-		if err != nil {
-			return "", fmt.Errorf(format, "read byte", err)
-		}
-		if b == 0 {
-			return name.String(), nil
-		}
-		name.WriteByte(b & asciiMask)
+	name, err := cpm.NullString(br)
+	if errors.Is(err, cpm.ErrFormat) {
+		return "", ErrFormat
 	}
-	return "", ErrFormat
+	if err != nil {
+		return "", fmt.Errorf(format, "read filename", err)
+	}
+	return name, nil
 }
 
 // entry holds one slot in the Crunch v1 compression dictionary.

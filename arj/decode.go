@@ -1,8 +1,11 @@
 package arj
 
 import (
+	"errors"
 	"io"
 	"math"
+
+	"github.com/bengarrett/library/internal/lzh"
 )
 
 const (
@@ -22,10 +25,9 @@ const (
 	blockBits    = 16  // bits for block symbol count
 
 	// Lookup table and tree limits.
-	symbolTableBits   = 12          // symbol lookup table width in bits
-	distanceTableBits = 8           // distance and pre-tree lookup table width in bits
-	maxCodeLen        = 16          // maximum huffman code length in bits
-	treeCap           = 2 * symbols // binary tree node array capacity
+	symbolTableBits   = 12 // symbol lookup table width in bits
+	distanceTableBits = 8  // distance and pre-tree lookup table width in bits
+	maxCodeLen        = 16 // maximum huffman code length in bits
 
 	// Code length encoding markers and offsets.
 	treeInitBits = 3  // initial bits per pre-tree length
@@ -38,148 +40,18 @@ const (
 	run2Base     = 20 // base zero-run length for symbol 2
 )
 
-type huffman struct {
-	width   uint     // direct lookup width in bits
-	symbols int      // number of active symbols
-	table   []uint16 // direct lookup table
-	left    []uint16 // left child links for codes longer than width
-	right   []uint16 // right child links for codes longer than width
-	lengths []byte   // bit length of each symbol
-}
-
-// newTable allocates a Huffman lookup table and backing tree arrays.
-func newTable(maxChars int, width uint) huffman {
-	return huffman{
-		width:   width,
-		symbols: 0,
-		table:   make([]uint16, 1<<width),
-		left:    make([]uint16, treeCap),
-		right:   make([]uint16, treeCap),
-		lengths: make([]byte, maxChars),
-	}
-}
-
-// constant fills the table so every lookup returns symbol with zero bits consumed.
-func (h *huffman) constant(symbols int, symbol uint16) {
-	h.symbols = symbols
-	clear(h.lengths[:symbols])
-	for i := range h.table {
-		h.table[i] = symbol
-	}
-}
-
-// build constructs the lookup table and fallback tree from per-symbol bit lengths.
-func (h *huffman) build(symbols int, lengths []byte) error {
-	h.symbols = symbols
-	var count [maxCodeLen + 1]uint16
-	for i := range symbols {
-		l := lengths[i]
-		if l > maxCodeLen {
-			return ErrCorrupt
-		}
-		count[l]++
-	}
-
-	var start [maxCodeLen + 2]uint32
-	for i := 1; i <= maxCodeLen; i++ {
-		start[i+1] = start[i] + (uint32(count[i]) << (maxCodeLen - i))
-	}
-	if start[maxCodeLen+1] != 1<<maxCodeLen {
+func mapErr(err error) error {
+	if errors.Is(err, lzh.ErrCorrupt) {
 		return ErrCorrupt
 	}
-
-	shift := maxCodeLen - h.width
-	var weight [maxCodeLen + 1]uint32
-	for i := uint(1); i <= h.width; i++ {
-		start[i] >>= shift
-		weight[i] = 1 << (h.width - i)
-	}
-	for i := h.width + 1; i <= maxCodeLen; i++ {
-		weight[i] = 1 << (maxCodeLen - i)
-	}
-
-	clear(h.table)
-	copy(h.lengths[:symbols], lengths[:symbols])
-
-	avail := uint16(min(max(symbols, 0), math.MaxUint16))
-	for symbol := range symbols {
-		length := uint(lengths[symbol])
-		if length == 0 {
-			continue
-		}
-		next := start[length] + weight[length]
-		err := h.insert(uint16(symbol), length, start[length], next, shift, &avail)
-		if err != nil {
-			return err
-		}
-		start[length] = next
-	}
-
-	return nil
-}
-
-// insert places one symbol into the direct table or fallback binary tree.
-func (h *huffman) insert(symbol uint16, length uint, code, next uint32, shift uint, avail *uint16) error {
-	if length <= h.width {
-		for i := code; i < next; i++ {
-			if int(i) >= len(h.table) {
-				return ErrCorrupt
-			}
-			h.table[i] = symbol
-		}
-		return nil
-	}
-
-	mask := uint32(1 << (maxCodeLen - 1 - h.width))
-	node := &h.table[code>>shift]
-	for range length - h.width {
-		if *node == 0 {
-			if int(*avail) >= len(h.left) {
-				return ErrCorrupt
-			}
-			h.left[*avail] = 0
-			h.right[*avail] = 0
-			*node = *avail
-			*avail++
-		}
-		if (code & mask) != 0 {
-			node = &h.right[*node]
-		} else {
-			node = &h.left[*node]
-		}
-		code <<= 1
-	}
-	*node = symbol
-	return nil
-}
-
-// decode reads the next Huffman symbol from br.
-func (h *huffman) decode(br *bitReader) (uint16, error) {
-	symbol := h.table[br.peek(h.width)]
-	if int(symbol) < h.symbols {
-		br.skip(uint(h.lengths[symbol]))
-		return symbol, nil
-	}
-
-	br.skip(h.width)
-	for int(symbol) >= h.symbols {
-		if int(symbol) >= len(h.left) {
-			return 0, ErrCorrupt
-		}
-		if br.next(1) != 0 {
-			symbol = h.right[symbol]
-			continue
-		}
-		symbol = h.left[symbol]
-	}
-	return symbol, nil
+	return err
 }
 
 type decoder struct {
-	br       *bitReader     // input bit stream
-	preTree  huffman        // reads code lengths for the symbol table
-	symbol   huffman        // literal and match-length table
-	distance huffman        // match-distance table
+	br       *lzh.BitReader // input bit stream
+	preTree  lzh.Table      // reads code lengths for the symbol table
+	symbol   lzh.Table      // literal and match-length table
+	distance lzh.Table      // match-distance table
 	preTrees [preTrees]byte // scratch buffer for pre-tree code lengths
 	symbols  [symbols]byte  // scratch buffer for symbol code lengths
 }
@@ -187,24 +59,24 @@ type decoder struct {
 // newDecoder initializes a decoder with reusable Huffman tables.
 func newDecoder(r io.Reader) *decoder {
 	return &decoder{
-		br:       newBitReader(r),
-		preTree:  newTable(preTrees, distanceTableBits),
-		symbol:   newTable(symbols, symbolTableBits),
-		distance: newTable(distances, distanceTableBits),
+		br:       lzh.NewBitReader(r),
+		preTree:  lzh.NewTable(preTrees, distanceTableBits),
+		symbol:   lzh.NewTable(symbols, symbolTableBits),
+		distance: lzh.NewTable(distances, distanceTableBits),
 		preTrees: [preTrees]byte{},
 		symbols:  [symbols]byte{},
 	}
 }
 
 // lengths reads pre-tree or distance code lengths into dst.
-func (d *decoder) lengths(dst *huffman, symbols int, count uint, skipAt int) error {
-	n := int(d.br.next(count))
+func (d *decoder) lengths(dst *lzh.Table, symbols int, count uint, skipAt int) error {
+	n := int(d.br.Read(count))
 	if n == 0 {
-		symbol := d.br.next(count)
+		symbol := d.br.Read(count)
 		if int(symbol) >= symbols {
 			return ErrCorrupt
 		}
-		dst.constant(symbols, symbol)
+		dst.Constant(symbols, symbol)
 		return nil
 	}
 
@@ -214,9 +86,9 @@ func (d *decoder) lengths(dst *huffman, symbols int, count uint, skipAt int) err
 
 	clear(d.preTrees[:symbols])
 	for i := 0; i < n; {
-		length := int(d.br.next(treeInitBits))
+		length := int(d.br.Read(treeInitBits))
 		if length == treeExtMark {
-			for d.br.next(1) != 0 {
+			for d.br.Read(1) != 0 {
 				length++
 				if length > maxCodeLen {
 					return ErrCorrupt
@@ -228,7 +100,7 @@ func (d *decoder) lengths(dst *huffman, symbols int, count uint, skipAt int) err
 		if i != skipAt {
 			continue
 		}
-		skip := int(d.br.next(treeSkipBits))
+		skip := int(d.br.Read(treeSkipBits))
 		for range skip {
 			if i >= symbols {
 				break
@@ -238,18 +110,18 @@ func (d *decoder) lengths(dst *huffman, symbols int, count uint, skipAt int) err
 		}
 	}
 
-	return dst.build(symbols, d.preTrees[:symbols])
+	return mapErr(dst.Build(symbols, d.preTrees[:symbols]))
 }
 
 // block reads literal and match-length code lengths using the pre-tree table.
 func (d *decoder) block() error {
-	n := int(d.br.next(symbolBits))
+	n := int(d.br.Read(symbolBits))
 	if n == 0 {
-		symbol := d.br.next(symbolBits)
+		symbol := d.br.Read(symbolBits)
 		if int(symbol) >= symbols {
 			return ErrCorrupt
 		}
-		d.symbol.constant(symbols, symbol)
+		d.symbol.Constant(symbols, symbol)
 		return nil
 	}
 
@@ -259,9 +131,9 @@ func (d *decoder) block() error {
 
 	clear(d.symbols[:])
 	for i := 0; i < n; {
-		length, err := d.preTree.decode(d.br)
+		length, err := d.preTree.Decode(d.br)
 		if err != nil {
-			return err
+			return mapErr(err)
 		}
 		if length > runMax {
 			d.symbols[i] = byte(min(length, math.MaxUint8) - runMax)
@@ -273,9 +145,9 @@ func (d *decoder) block() error {
 		case 0:
 			skip = 1
 		case 1:
-			skip = int(d.br.next(run1Bits)) + run1Base
+			skip = int(d.br.Read(run1Bits)) + run1Base
 		default:
-			skip = int(d.br.next(symbolBits)) + run2Base
+			skip = int(d.br.Read(symbolBits)) + run2Base
 		}
 		for range skip {
 			if i >= symbols {
@@ -286,12 +158,12 @@ func (d *decoder) block() error {
 		}
 	}
 
-	return d.symbol.build(symbols, d.symbols[:])
+	return mapErr(d.symbol.Build(symbols, d.symbols[:]))
 }
 
 // next reads the next block header and rebuilds the three Huffman tables.
 func (d *decoder) next() (int, error) {
-	size := int(d.br.next(blockBits))
+	size := int(d.br.Read(blockBits))
 	if size == 0 {
 		return 0, nil
 	}
@@ -316,9 +188,9 @@ func (d *decoder) next() (int, error) {
 
 // decode reads a match distance offset from the distance table.
 func (d *decoder) decode() (int, error) {
-	p, err := d.distance.decode(d.br)
+	p, err := d.distance.Decode(d.br)
 	if err != nil {
-		return 0, err
+		return 0, mapErr(err)
 	}
 	switch p {
 	case 0:
@@ -326,7 +198,7 @@ func (d *decoder) decode() (int, error) {
 	case 1:
 		return 1, nil
 	default:
-		return (1 << (p - 1)) + int(d.br.next(uint(p-1))), nil
+		return (1 << (p - 1)) + int(d.br.Read(uint(p-1))), nil
 	}
 }
 
@@ -369,11 +241,11 @@ func decode(r io.Reader, size int) ([]byte, error) {
 		}
 		blockSize--
 
-		symbol, err := dec.symbol.decode(dec.br)
+		symbol, err := dec.symbol.Decode(dec.br)
 		if err != nil {
-			return nil, err
+			return nil, mapErr(err)
 		}
-		if dec.br.pastEOF {
+		if dec.br.PastEOF() {
 			return nil, io.ErrUnexpectedEOF
 		}
 		if symbol < literalLimit {
@@ -388,7 +260,7 @@ func decode(r io.Reader, size int) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if dec.br.pastEOF {
+		if dec.br.PastEOF() {
 			return nil, io.ErrUnexpectedEOF
 		}
 		length := int(symbol) - literalLimit + threshold
