@@ -160,7 +160,7 @@ func (u *unshrink) kwProblem(code uint16) (uint16, error) {
 		return 0, ErrCorrupt
 	}
 	if code >= first && u.prefix[code] == math.MaxUint16 {
-		if u.stackTop >= maxCode-1 {
+		if u.lastCode == math.MaxUint16 || u.stackTop >= maxCode-1 {
 			return 0, ErrCorrupt
 		}
 		u.stack[u.stackTop] = u.firstChar

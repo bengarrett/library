@@ -109,6 +109,11 @@ func (r *Reader) Read(p []byte) (int, error) {
 	return r.r.Read(p) //nolint:wrapcheck // bytes.Reader only returns io.EOF
 }
 
+// Close implements [io.Closer]. It does not close the underlying reader.
+func (r *Reader) Close() error {
+	return nil
+}
+
 // header validates the 3-byte .Z header and returns block mode and max code width.
 func header(src []byte) (block bool, limit int, err error) { //nolint:nonamedreturns
 	if len(src) < headerSize || src[0] != magic0 || src[1] != magic1 {

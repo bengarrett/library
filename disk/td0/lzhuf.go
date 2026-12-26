@@ -3,6 +3,7 @@ package td0
 
 import (
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -22,12 +23,13 @@ const (
 	treeSize  = charCount*2 - 1
 	treeRoot  = treeSize - 1
 
-	byteBits = 8    // bits in one byte
-	topBit   = 15   // shift to read the highest bit of uint16
-	posShift = 6    // low bits of a distance index
-	posMask  = 0x3f // mask for the low 6 bits
-	lenBias  = 2    // extra bits already present in dLen
-	halfDiv  = 2    // divisor when halving tree frequencies
+	byteBits        = 8        // bits in one byte
+	topBit          = 15       // shift to read the highest bit of uint16
+	posShift        = 6        // low bits of a distance index
+	posMask         = 0x3f     // mask for the low 6 bits
+	lenBias         = 2        // extra bits already present in dLen
+	halfDiv         = 2        // divisor when halving tree frequencies
+	maxDecompressed = 16 << 20 // cap decompressed output at 16 MiB
 )
 
 var (
@@ -108,12 +110,6 @@ func decompress(src []byte) ([]byte, error) {
 	d.ringPos = ringSize - lookahead
 
 	var out []byte
-	emit := func(b byte) {
-		out = append(out, b)
-		d.ring[d.ringPos] = b
-		d.ringPos = (d.ringPos + 1) & (ringSize - 1)
-	}
-
 	for {
 		c, err := d.character()
 		if errors.Is(err, io.EOF) {
@@ -125,7 +121,10 @@ func decompress(src []byte) ([]byte, error) {
 
 		// literal byte writes it straight out
 		if c >= 0 && c < litCount {
-			emit(byte(c))
+			out, err = d.emit(out, byte(c))
+			if err != nil {
+				return nil, err
+			}
 			continue
 		}
 
@@ -140,9 +139,23 @@ func decompress(src []byte) ([]byte, error) {
 		start := (d.ringPos - dist - 1) & (ringSize - 1)
 		length := c - (litCount - 1) + threshold
 		for k := range length {
-			emit(d.ring[(start+k)&(ringSize-1)])
+			out, err = d.emit(out, d.ring[(start+k)&(ringSize-1)])
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
+	return out, nil
+}
+
+// emit appends b to out and the sliding window, enforcing maxDecompressed.
+func (d *decoder) emit(out []byte, b byte) ([]byte, error) {
+	if len(out) >= maxDecompressed {
+		return nil, fmt.Errorf("%w: decompressed data exceeds %d bytes", ErrEncoding, maxDecompressed)
+	}
+	out = append(out, b)
+	d.ring[d.ringPos] = b
+	d.ringPos = (d.ringPos + 1) & (ringSize - 1)
 	return out, nil
 }
 

@@ -121,7 +121,7 @@ func (r *Reader) Open() (io.ReadCloser, error) {
 	pos := int64(hdrSize)
 
 	var out bytes.Buffer
-	out.Grow(min(int(r.Size), initCap))
+	out.Grow(int(min(r.Size, uint32(initCap))))
 
 	for pos < r.size {
 		ch, ok, err := r.read(pos, header)
@@ -209,10 +209,13 @@ func copyZlib(dst *bytes.Buffer, src io.Reader) error {
 		return fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 
-	_, copyErr := io.Copy(dst, io.LimitReader(zr, maxChunk))
+	n, copyErr := io.Copy(dst, io.LimitReader(zr, maxChunk+1))
 	closeErr := zr.Close()
 	if copyErr != nil {
 		return fmt.Errorf("%w: %w", ErrCorrupt, copyErr)
+	}
+	if n > maxChunk {
+		return ErrCorrupt
 	}
 	if closeErr != nil {
 		return fmt.Errorf("%w: %w", ErrCorrupt, closeErr)

@@ -110,7 +110,10 @@ func (s *lzwState) decodeCode(code uint16, out *bytes.Buffer) error {
 	return nil
 }
 
-func decodeLZW(r io.Reader) ([]byte, error) {
+func decodeLZW(r io.Reader, size int) ([]byte, error) {
+	if size < 0 {
+		return nil, ErrFormat
+	}
 	br := &bitReader{r: bufio.NewReader(r), buf: 0, n: 0}
 	var state lzwState
 	state.reset()
@@ -130,6 +133,9 @@ func decodeLZW(r io.Reader) ([]byte, error) {
 			err = state.decodeCode(code, &out)
 			if err != nil {
 				return nil, err
+			}
+			if out.Len() > size {
+				return nil, ErrFormat
 			}
 		}
 	}

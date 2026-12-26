@@ -443,7 +443,7 @@ func (d *decoder) decode(total int) ([]byte, error) {
 	out := make([]byte, 0, min(total, maxInitCap))
 
 	for len(out) < total {
-		if d.blockRem == 0 {
+		if d.blockRem <= 0 {
 			err := d.header()
 			if err != nil {
 				return nil, err
@@ -490,7 +490,11 @@ func (d *decoder) decode(total int) ([]byte, error) {
 func (d *decoder) copyRaw(out []byte, limit int) []byte {
 	n := min(d.blockRem, limit-len(out))
 	for range n {
-		out = d.emitByte(out, byte(d.br.read(byteBits)&byteMask))
+		b := byte(d.br.read(byteBits) & byteMask)
+		if d.br.pastEOF {
+			break
+		}
+		out = d.emitByte(out, b)
 	}
 	d.blockRem -= n
 	return out

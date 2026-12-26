@@ -34,7 +34,7 @@ func TestReader(t *testing.T) {
 	be.Err(t, err, nil)
 	defer r.Close()
 
-	be.Equal(t, len(r.Files), 3)
+	be.Equal(t, len(r.File), 3)
 
 	expected := map[string]struct {
 		size uint32
@@ -45,7 +45,7 @@ func TestReader(t *testing.T) {
 		"TESTDAT3.TXT": {81410, 0xE2C5},
 	}
 
-	for _, entry := range r.Files {
+	for _, entry := range r.File {
 		exp, ok := expected[entry.Name]
 		be.True(t, ok)
 		be.Equal(t, entry.Size, exp.size)
@@ -89,14 +89,14 @@ func TestMethods(t *testing.T) {
 			be.Err(t, err, nil)
 			defer r.Close()
 
-			be.Equal(t, len(r.Files), tt.entries)
-			be.Equal(t, r.Files[0].Method, tt.method)
+			be.Equal(t, len(r.File), tt.entries)
+			be.Equal(t, r.File[0].Method, tt.method)
 
 			dest := t.TempDir()
 			err = r.ExtractAll(dest)
 			be.Err(t, err, nil)
 
-			for _, entry := range r.Files {
+			for _, entry := range r.File {
 				st, sErr := os.Stat(filepath.Join(dest, entry.Name))
 				be.Err(t, sErr, nil)
 				be.Equal(t, st.Size(), int64(entry.Size))
@@ -115,7 +115,7 @@ func BenchmarkCrunched(b *testing.B) {
 		b.Fatal(err)
 	}
 	// Files[2] is TESTDAT3.TXT (81,410 bytes, Method 8 Crunched).
-	entry := r.Files[2]
+	entry := r.File[2]
 	b.SetBytes(int64(entry.Size))
 	b.ReportAllocs()
 
@@ -172,7 +172,7 @@ func TestErrors(t *testing.T) {
 		r, err := arc.NewReader(bytes.NewReader(raw), int64(len(raw)))
 		be.Err(t, err, nil)
 
-		_, err = r.Files[0].Open()
+		_, err = r.File[0].Open()
 		be.True(t, errors.Is(err, arc.ErrCRC))
 	})
 
@@ -183,7 +183,7 @@ func TestErrors(t *testing.T) {
 		r, err := arc.NewReader(bytes.NewReader(raw), int64(len(raw)))
 		be.Err(t, err, nil)
 
-		_, err = r.Files[0].Open()
+		_, err = r.File[0].Open()
 		be.True(t, errors.Is(err, arc.ErrMethod))
 	})
 }
@@ -203,7 +203,7 @@ func TestRegisterDecompressor(t *testing.T) {
 		return payload, nil
 	})
 
-	rc, err := r.Files[0].Open()
+	rc, err := r.File[0].Open()
 	be.Err(t, err, nil)
 	got, err := io.ReadAll(rc)
 	_ = rc.Close()
@@ -224,7 +224,7 @@ func TestRegisterGlobalDecompressor(t *testing.T) {
 	r, err := arc.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	be.Err(t, err, nil)
 
-	rc, err := r.Files[0].Open()
+	rc, err := r.File[0].Open()
 	be.Err(t, err, nil)
 	got, err := io.ReadAll(rc)
 	_ = rc.Close()
@@ -287,8 +287,8 @@ func TestReadComment(t *testing.T) {
 	r, err := arc.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	be.Err(t, err, nil)
 	be.Equal(t, r.Comment, cmtText)
-	be.Equal(t, len(r.Files), 1)
-	be.Equal(t, r.Files[0].Name, "A.TXT")
+	be.Equal(t, len(r.File), 1)
+	be.Equal(t, r.File[0].Name, "A.TXT")
 
 	_, err = arc.ReadComment(bytes.NewReader([]byte("not arc")))
 	be.True(t, errors.Is(err, arc.ErrFormat))

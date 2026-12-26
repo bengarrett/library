@@ -86,7 +86,7 @@ func TestReadFAT12(t *testing.T) {
 	r, err := fat.NewReader(bytes.NewReader(img), int64(len(img)))
 	be.Err(t, err, nil)
 	be.Equal(t, r.Type, fat.FAT12)
-	be.Equal(t, r.VolumeID, "TESTFLOPPY")
+	be.Equal(t, r.Volume, "TESTFLOPPY")
 	be.Equal(t, len(r.File), 2)
 
 	be.Equal(t, r.File[0].Name, "HELLO.TXT")
@@ -192,7 +192,7 @@ func TestLFNAndVolumeLabel(t *testing.T) {
 
 	r, err := fat.NewReader(bytes.NewReader(img), int64(len(img)))
 	be.Err(t, err, nil)
-	be.Equal(t, r.VolumeID, "DOSDISK")
+	be.Equal(t, r.Volume, "DOSDISK")
 	be.Equal(t, len(r.File), 3)
 	be.Equal(t, r.File[2].Name, "LongName.txt")
 }

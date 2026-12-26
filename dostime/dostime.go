@@ -37,12 +37,12 @@ func Local(date, clock uint16) time.Time {
 }
 
 // UTC decodes packed MS-DOS date and clock values into a UTC [time.Time].
-// It returns the zero time if date is zero.
+// It returns the zero time if the month or day is out of range.
 func UTC(date, clock uint16) time.Time {
-	if date == 0 {
+	year, month, day := dateParts(date)
+	if month < time.January || month > time.December || day < 1 || day > 31 {
 		return time.Time{}
 	}
-	year, month, day := dateParts(date)
 	hour, minute, second := clockParts(clock)
 	return time.Date(year, month, day, hour, minute, second, 0, time.UTC)
 }

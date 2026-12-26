@@ -102,7 +102,7 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the entries of an LBR archive.
 type Reader struct {
-	Files []*File
+	File []*File
 }
 
 // NewReader returns a new Reader reading from r, which must have the given size.
@@ -157,7 +157,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	}
 
 	return &Reader{
-		Files: files,
+		File: files,
 	}, nil
 }
 
@@ -301,7 +301,7 @@ func (r *Reader) ExtractAll(dst string, targets ...string) error {
 		target[strings.ToLower(filepath.Base(t))] = true
 	}
 
-	for _, entry := range r.Files {
+	for _, entry := range r.File {
 		if len(target) > 0 && !target[strings.ToLower(entry.Name)] {
 			continue
 		}

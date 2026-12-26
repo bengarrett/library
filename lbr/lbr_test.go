@@ -23,7 +23,7 @@ func TestReader(t *testing.T) {
 	be.Err(t, err, nil)
 	defer r.Close()
 
-	be.Equal(t, len(r.Files), 3)
+	be.Equal(t, len(r.File), 3)
 
 	expected := map[string]struct {
 		size int64
@@ -34,7 +34,7 @@ func TestReader(t *testing.T) {
 		"TESTDAT3.TXT": {81410, 0x617F},
 	}
 
-	for _, entry := range r.Files {
+	for _, entry := range r.File {
 		exp, ok := expected[entry.Name]
 		be.True(t, ok)
 		be.Equal(t, entry.Size, exp.size)
@@ -64,7 +64,7 @@ func TestExtractAll(t *testing.T) {
 	err = r.ExtractAll(dest)
 	be.Err(t, err, nil)
 
-	for _, entry := range r.Files {
+	for _, entry := range r.File {
 		st, sErr := os.Stat(filepath.Join(dest, entry.Name))
 		be.Err(t, sErr, nil)
 		be.Equal(t, st.Size(), entry.Size)
@@ -115,7 +115,7 @@ func TestErrors(t *testing.T) {
 
 	r, err := lbr.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	be.Err(t, err, nil)
-	_, err = r.Files[0].Open()
+	_, err = r.File[0].Open()
 	be.Err(t, err, lbr.ErrCRC)
 }
 

@@ -73,7 +73,7 @@ const (
 // Header represents a file header inside a ZOO archive.
 type Header struct {
 	Name           string    // File name or path inside the archive
-	Compression    Method    // Compression method
+	Method         Method    // Compression method
 	CompressedSize uint32    // Size of the compressed data in bytes
 	Size           uint32    // Size of the uncompressed data in bytes
 	Modified       time.Time // Last modification time
@@ -92,7 +92,7 @@ type File struct {
 // Open returns a ReadCloser that provides access to the uncompressed file contents.
 func (f *File) Open() (io.ReadCloser, error) {
 	sr := io.NewSectionReader(f.r, f.offset, int64(f.CompressedSize))
-	b, err := decompress(sr, f.Compression, int(f.Size))
+	b, err := decompress(sr, f.Method, int(f.Size))
 	if err != nil {
 		return nil, fmt.Errorf(format, "open "+f.Name, err)
 	}
@@ -106,7 +106,7 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the entries of a ZOO archive.
 type Reader struct {
-	Files   []*File // Non-deleted file entries in the archive
+	File    []*File // Non-deleted file entries in the archive
 	Comment string  // Archive comment from ZOO 2.0+ headers, if present
 }
 
@@ -159,7 +159,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		return nil, ErrFormat
 	}
 
-	return &Reader{Files: files, Comment: comment}, nil
+	return &Reader{File: files, Comment: comment}, nil
 }
 
 // ReadComment reads the archive comment from a ZOO 2.0+ header in r without scanning file entries.
@@ -191,6 +191,14 @@ func ReadComment(r io.ReadSeeker) (string, error) {
 	cmtLen := binary.LittleEndian.Uint16(ext[5:7])
 	if cmtPos == 0 || cmtLen == 0 {
 		return "", nil
+	}
+
+	size, err := r.Seek(0, io.SeekEnd)
+	if err != nil {
+		return "", fmt.Errorf(format, "seek end", err)
+	}
+	if int64(cmtPos)+int64(cmtLen) > size {
+		return "", ErrFormat
 	}
 
 	_, err = r.Seek(int64(cmtPos), io.SeekStart)
@@ -260,7 +268,7 @@ func dirEntry(r io.ReaderAt, offset, size int64) (*File, int64, error) {
 
 	return &File{
 		Name:           name,
-		Compression:    Method(raw[5]),
+		Method:         Method(raw[5]),
 		CompressedSize: compSize,
 		Size:           origSize,
 		Modified:       dostime.Local(binary.LittleEndian.Uint16(raw[14:16]), binary.LittleEndian.Uint16(raw[16:18])),
@@ -401,7 +409,7 @@ func (r *Reader) ExtractAll(dst string, targets ...string) error {
 		targetSet[strings.ToLower(filepath.Base(t))] = true
 	}
 
-	for _, f := range r.Files {
+	for _, f := range r.File {
 		if len(targetSet) > 0 && !targetSet[strings.ToLower(filepath.Base(f.Name))] {
 			continue
 		}
@@ -456,7 +464,7 @@ func decompress(r io.Reader, method Method, size int) ([]byte, error) {
 		}
 		return b, nil
 	case MethodLZW:
-		return decodeLZW(r)
+		return decodeLZW(r, size)
 	case MethodLZH:
 		b, err := lha.DecodeLH5(r, size)
 		if err != nil {

@@ -151,7 +151,7 @@ func (e *expand) Read(p []byte) (int, error) {
 
 		err := e.next()
 		if err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			if errors.Is(err, io.EOF) {
 				err = io.EOF
 			}
 			e.err = err

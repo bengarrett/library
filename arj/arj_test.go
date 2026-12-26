@@ -27,9 +27,9 @@ func TestOpenReader(t *testing.T) {
 	be.Err(t, err, nil)
 	defer r.Close()
 
-	be.Equal(t, len(r.Files), 3)
+	be.Equal(t, len(r.File), 3)
 
-	for _, entry := range r.Files {
+	for _, entry := range r.File {
 		be.Equal(t, entry.Method, arj.Most)
 
 		rc, oErr := entry.Open()
@@ -56,7 +56,7 @@ func TestExtractAll(t *testing.T) {
 	err = r.ExtractAll(dest)
 	be.Err(t, err, nil)
 
-	for _, entry := range r.Files {
+	for _, entry := range r.File {
 		st, sErr := os.Stat(filepath.Join(dest, entry.Name))
 		be.Err(t, sErr, nil)
 		be.Equal(t, st.Size(), int64(entry.Size))
@@ -70,10 +70,10 @@ func TestStoredAndFastest(t *testing.T) {
 	be.Err(t, err, nil)
 	defer r.Close()
 
-	be.Equal(t, len(r.Files), 3)
+	be.Equal(t, len(r.File), 3)
 	methods := []arj.Method{arj.Stored, arj.Fastest, arj.Fastest}
 
-	for i, entry := range r.Files {
+	for i, entry := range r.File {
 		be.Equal(t, entry.Method, methods[i])
 
 		rc, oErr := entry.Open()
@@ -152,7 +152,7 @@ func TestErrors(t *testing.T) {
 	unk := buildUnsupportedMethodARJ(9)
 	ru, err := arj.NewReader(bytes.NewReader(unk), int64(len(unk)))
 	be.Err(t, err, nil)
-	_, err = ru.Files[0].Open()
+	_, err = ru.File[0].Open()
 	be.True(t, errors.Is(err, arj.ErrMethod))
 
 	// Corrupt a byte in ARJ_ALL.ARJ's stored TESTDAT1.TXT payload to trigger ErrCRCMismatch.
@@ -162,7 +162,7 @@ func TestErrors(t *testing.T) {
 
 	r, err := arj.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	be.Err(t, err, nil)
-	_, err = r.Files[0].Open()
+	_, err = r.File[0].Open()
 	be.Err(t, err, arj.ErrCRC)
 }
 

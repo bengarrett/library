@@ -128,7 +128,7 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the entries of an ARC archive.
 type Reader struct {
-	Files   []*File
+	File    []*File
 	Comment string // archive comment from method 20 info records, if present
 
 	decompressors map[Method]Decompressor
@@ -171,7 +171,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	}
 
 	rd := &Reader{
-		Files:         files,
+		File:          files,
 		Comment:       strings.Join(comments, "\n"),
 		decompressors: nil,
 	}
@@ -188,7 +188,7 @@ func (r *Reader) RegisterDecompressor(method Method, fn Decompressor) {
 		r.decompressors = make(map[Method]Decompressor)
 	}
 	r.decompressors[method] = fn
-	for _, f := range r.Files {
+	for _, f := range r.File {
 		f.owner = r
 	}
 }
@@ -449,7 +449,7 @@ func (r *Reader) ExtractAll(dst string, targets ...string) error {
 		target[strings.ToLower(filepath.Base(t))] = struct{}{}
 	}
 
-	for _, f := range r.Files {
+	for _, f := range r.File {
 		if len(target) > 0 {
 			if _, ok := target[strings.ToLower(f.Name)]; !ok {
 				continue

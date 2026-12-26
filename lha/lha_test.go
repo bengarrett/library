@@ -39,14 +39,14 @@ func TestMethods(t *testing.T) {
 			be.Err(t, err, nil)
 			defer r.Close()
 
-			be.True(t, len(r.Files) > 0)
-			be.Equal(t, r.Files[0].Compression, tc.method)
+			be.True(t, len(r.File) > 0)
+			be.Equal(t, r.File[0].Method, tc.method)
 
 			dest := t.TempDir()
 			err = r.ExtractAll(dest)
 			be.Err(t, err, nil)
 
-			for _, entry := range r.Files {
+			for _, entry := range r.File {
 				rc, oErr := entry.Open()
 				be.Err(t, oErr, nil)
 				got, rErr := io.ReadAll(rc)
@@ -78,7 +78,7 @@ func TestErrors(t *testing.T) {
 
 	r, err := lha.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	be.Err(t, err, nil)
-	_, err = r.Files[0].Open()
+	_, err = r.File[0].Open()
 	be.Err(t, err, lha.ErrCRC)
 }
 
@@ -90,13 +90,13 @@ func TestExtractTargets(t *testing.T) {
 	defer r.Close()
 
 	dest := t.TempDir()
-	err = r.ExtractAll(dest, r.Files[0].Name)
+	err = r.ExtractAll(dest, r.File[0].Name)
 	be.Err(t, err, nil)
 
 	entries, err := os.ReadDir(dest)
 	be.Err(t, err, nil)
 	be.Equal(t, len(entries), 1)
-	be.Equal(t, entries[0].Name(), filepath.Base(r.Files[0].Name))
+	be.Equal(t, entries[0].Name(), filepath.Base(r.File[0].Name))
 }
 
 func TestCRC16(t *testing.T) {
@@ -177,7 +177,7 @@ func TestLevel3Comment(t *testing.T) {
 	r, err := lha.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	be.Err(t, err, nil)
 	be.Equal(t, r.Comment, "hello lha3")
-	be.Equal(t, r.Files[0].Level, byte(3))
-	be.Equal(t, r.Files[0].Name, "b.txt")
-	be.Equal(t, r.Files[0].Comment, "hello lha3")
+	be.Equal(t, r.File[0].Level, byte(3))
+	be.Equal(t, r.File[0].Name, "b.txt")
+	be.Equal(t, r.File[0].Comment, "hello lha3")
 }

@@ -24,9 +24,9 @@ func TestOpenReader(t *testing.T) {
 	be.Err(t, err, nil)
 	defer r.Close()
 
-	be.Equal(t, len(r.Files), 3)
+	be.Equal(t, len(r.File), 3)
 
-	for _, entry := range r.Files {
+	for _, entry := range r.File {
 		t.Run(entry.Name, func(t *testing.T) {
 			be.Equal(t, entry.Method, arc.Method(pak.MethodCrushed))
 
@@ -49,9 +49,9 @@ func TestPAK251(t *testing.T) {
 	be.Err(t, err, nil)
 	defer r.Close()
 
-	be.Equal(t, len(r.Files), 3)
+	be.Equal(t, len(r.File), 3)
 
-	for _, entry := range r.Files {
+	for _, entry := range r.File {
 		t.Run(entry.Name, func(t *testing.T) {
 			rc, oErr := entry.Open()
 			be.Err(t, oErr, nil)
@@ -81,12 +81,12 @@ func TestRegister(t *testing.T) {
 	be.Err(t, err, nil)
 	defer r.Close()
 
-	rc, err := r.Files[0].Open()
+	rc, err := r.File[0].Open()
 	be.Err(t, err, nil)
 	got, err := io.ReadAll(rc)
 	_ = rc.Close()
 	be.Err(t, err, nil)
-	be.Equal(t, int64(len(got)), int64(r.Files[0].Size))
+	be.Equal(t, int64(len(got)), int64(r.File[0].Size))
 }
 
 func TestReadComment(t *testing.T) {

@@ -13,7 +13,7 @@ func Example() {
 		log.Fatal(err)
 	}
 	defer iso.Close()
-	fmt.Printf("Volume: %s (%d files)\n", iso.VolumeID, len(iso.File))
+	fmt.Printf("Volume: %s (%d files)\n", iso.Volume, len(iso.File))
 	for _, f := range iso.File {
 		fmt.Printf("  %s: %d bytes\n", f.Name, f.Size)
 	}

@@ -123,7 +123,7 @@ type Reader struct {
 
 // ReadCloser is a Reader that must be closed when no longer needed.
 type ReadCloser struct {
-	*Reader
+	Reader
 
 	f *os.File
 }
@@ -160,7 +160,7 @@ func OpenReader(name string) (*ReadCloser, error) {
 		return nil, err
 	}
 
-	return &ReadCloser{Reader: r, f: f}, nil
+	return &ReadCloser{Reader: *r, f: f}, nil
 }
 
 // NewReader returns a new Reader reading from r, which must have the given size.

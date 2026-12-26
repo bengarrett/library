@@ -90,6 +90,9 @@ func readHeader(r io.ReaderAt, offset, size int64) (*File, int64, bool, error) {
 	}
 
 	f := newFile(header, name, comment, r, offset+total)
+	if int64(f.CompressedSize) > size-f.offset {
+		return nil, offset, false, ErrFormat
+	}
 	nextOffset := f.offset + int64(f.CompressedSize)
 	return f, nextOffset, false, nil
 }
@@ -98,24 +101,24 @@ func readHeader(r io.ReaderAt, offset, size int64) (*File, int64, bool, error) {
 func newFile(header [hdrSize]byte, name, comment []byte, r io.ReaderAt, offset int64) *File {
 	s := strings.ReplaceAll(string(name), "\\", "/")
 	return &File{
-		Name:             s,
-		Comment:          string(comment),
-		Method:           header[offMode],
-		Flags:            header[offFlags],
-		Attributes:       header[offAttr],
-		MachineType:      header[offMachine],
-		ExtractVersion:   header[offExtractVer],
-		CompressedSize:   binary.LittleEndian.Uint32(header[offPacked:]),
-		UncompressedSize: binary.LittleEndian.Uint32(header[offUnpacked:]),
-		Modified:         decodeDate(binary.LittleEndian.Uint32(header[offDate:])),
-		CRC:              binary.LittleEndian.Uint32(header[offDataCRC:]),
-		IsDir:            strings.HasSuffix(s, "/"),
-		offset:           offset,
-		r:                r,
-		groupOffset:      0,
-		groupPacked:      0,
-		groupStart:       0,
-		groupTotal:       0,
+		Name:           s,
+		Comment:        string(comment),
+		Method:         header[offMode],
+		Flags:          header[offFlags],
+		Attributes:     header[offAttr],
+		MachineType:    header[offMachine],
+		ExtractVersion: header[offExtractVer],
+		CompressedSize: binary.LittleEndian.Uint32(header[offPacked:]),
+		Size:           binary.LittleEndian.Uint32(header[offUnpacked:]),
+		Modified:       decodeDate(binary.LittleEndian.Uint32(header[offDate:])),
+		CRC:            binary.LittleEndian.Uint32(header[offDataCRC:]),
+		IsDir:          strings.HasSuffix(s, "/"),
+		offset:         offset,
+		r:              r,
+		groupOffset:    0,
+		groupPacked:    0,
+		groupStart:     0,
+		groupTotal:     0,
 	}
 }
 
@@ -186,7 +189,7 @@ func checkCRC(hdr [hdrSize]byte, name, comment []byte) error {
 
 	if got := h.Sum32(); got != expected {
 		return fmt.Errorf("lzx header expected 0x%08X, got 0x%08X: %w",
-			expected, got, ErrCRCMismatch)
+			expected, got, ErrCRC)
 	}
 	return nil
 }

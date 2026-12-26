@@ -102,6 +102,11 @@ func Decompress(data []byte) ([]byte, error) {
 	return out, nil
 }
 
+// Close implements [io.Closer]. It does not close the underlying reader.
+func (r *Reader) Close() error {
+	return nil
+}
+
 // Read reads uncompressed bytes into p from the stream.
 func (r *Reader) Read(p []byte) (int, error) {
 	if r.err != nil {

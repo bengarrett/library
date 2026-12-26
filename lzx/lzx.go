@@ -28,10 +28,10 @@ import (
 )
 
 var (
-	ErrFormat      = errors.New("lzx: invalid archive")
-	ErrCRCMismatch = errors.New("lzx: crc-32 mismatch")
-	ErrMethod      = errors.New("lzx: unsupported compression method")
-	ErrCorrupt     = errors.New("lzx: corrupt compressed data")
+	ErrFormat  = errors.New("lzx: invalid archive")
+	ErrCRC     = errors.New("lzx: crc-32 mismatch")
+	ErrMethod  = errors.New("lzx: unsupported compression method")
+	ErrCorrupt = errors.New("lzx: corrupt compressed data")
 )
 
 const (
@@ -46,18 +46,18 @@ const (
 
 // Header represents a file header inside an LZX archive.
 type Header struct {
-	Name             string    // file name inside the archive
-	Comment          string    // optional note attached to the file
-	Method           byte      // how the file data is stored or compressed
-	Flags            byte      // extra archive flags for this entry
-	Attributes       byte      // file permission bits from the Amiga
-	MachineType      byte      // type of computer that created the entry
-	ExtractVersion   byte      // minimum LZX version needed to unpack it
-	CompressedSize   uint32    // size of the packed data in bytes
-	UncompressedSize uint32    // size of the original file in bytes
-	Modified         time.Time // date and time the file was last changed
-	CRC              uint32    // checksum used to verify the unpacked file
-	IsDir            bool      // true when this entry is a directory
+	Name           string    // file name inside the archive
+	Comment        string    // optional note attached to the file
+	Method         byte      // how the file data is stored or compressed
+	Flags          byte      // extra archive flags for this entry
+	Attributes     byte      // file permission bits from the Amiga
+	MachineType    byte      // type of computer that created the entry
+	ExtractVersion byte      // minimum LZX version needed to unpack it
+	CompressedSize uint32    // size of the packed data in bytes
+	Size           uint32    // size of the original file in bytes
+	Modified       time.Time // date and time the file was last changed
+	CRC            uint32    // checksum used to verify the unpacked file
+	IsDir          bool      // true when this entry is a directory
 }
 
 // File represents a file entry within an LZX archive.
@@ -76,14 +76,17 @@ type File struct {
 
 // Open returns a ReadCloser that provides access to the uncompressed file contents.
 func (f *File) Open() (io.ReadCloser, error) {
-	if f.IsDir || f.UncompressedSize == 0 {
+	if f.IsDir || f.Size == 0 {
 		return io.NopCloser(bytes.NewReader(nil)), nil
 	}
 
 	var data []byte
 	switch f.Method {
 	case MethodStore:
-		sr := io.NewSectionReader(f.r, f.offset, int64(f.UncompressedSize))
+		if f.CompressedSize != f.Size {
+			return nil, ErrFormat
+		}
+		sr := io.NewSectionReader(f.r, f.offset, int64(f.Size))
 		var err error
 		data, err = io.ReadAll(sr)
 		if err != nil {
@@ -103,7 +106,7 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 	if f.CRC != 0 {
 		if calc := crc32.ChecksumIEEE(data); calc != f.CRC {
-			return nil, fmt.Errorf("lzx expected 0x%08X, got 0x%08X: %w", f.CRC, calc, ErrCRCMismatch)
+			return nil, fmt.Errorf("lzx expected 0x%08X, got 0x%08X: %w", f.CRC, calc, ErrCRC)
 		}
 	}
 
@@ -112,7 +115,7 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // openNormal reads and decompresses a mode 2 file, slicing out its range for merged streams.
 func (f *File) openNormal() ([]byte, error) {
-	offset, size, total := f.offset, int64(f.CompressedSize), int(f.UncompressedSize)
+	offset, size, total := f.offset, int64(f.CompressedSize), int(f.Size)
 	if f.groupPacked > 0 {
 		offset, size, total = f.groupOffset, f.groupPacked, f.groupTotal
 	}
@@ -132,7 +135,7 @@ func (f *File) openNormal() ([]byte, error) {
 	}
 
 	start := int(f.groupStart)
-	unpacked := int(f.UncompressedSize)
+	unpacked := int(f.Size)
 	if start < 0 || unpacked < 0 || start > len(all)-unpacked {
 		return nil, fmt.Errorf(format, "open "+f.Name, ErrCorrupt)
 	}
@@ -178,7 +181,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		total := 0
 		for j < len(files) {
 			files[j].groupStart = int64(total)
-			total += int(files[j].UncompressedSize)
+			total += int(files[j].Size)
 			if files[j].Flags&flagMerged == 0 || files[j].CompressedSize > 0 {
 				break
 			}

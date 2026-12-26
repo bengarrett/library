@@ -79,9 +79,9 @@ const (
 
 // Reader provides read-only access to files inside an Amiga ADF image.
 type Reader struct {
-	VolumeName string  // disk volume label
-	FFS        bool    // true for fast file system, false for original
-	File       []*File // files discovered in the image
+	Volume string  // disk volume label
+	FFS    bool    // true for fast file system, false for original
+	File   []*File // files discovered in the image
 
 	r      io.ReaderAt
 	blocks uint32
@@ -163,11 +163,11 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	block := blocks / rootDiv
 
 	rd := &Reader{
-		VolumeName: "",
-		FFS:        boot[3]&1 != 0,
-		File:       nil,
-		r:          r,
-		blocks:     blocks,
+		Volume: "",
+		FFS:    boot[3]&1 != 0,
+		File:   nil,
+		r:      r,
+		blocks: blocks,
 	}
 
 	var root [blockSize]byte
@@ -180,7 +180,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		return nil, ErrNonDOS
 	}
 
-	rd.VolumeName = basic(root[offName:], maxNames)
+	rd.Volume = basic(root[offName:], maxNames)
 	visited := map[uint32]bool{block: true}
 	err = rd.walkDir(&root, "", visited)
 	if err != nil {

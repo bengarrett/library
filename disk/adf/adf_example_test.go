@@ -14,7 +14,7 @@ func Example() {
 	}
 	defer r.Close()
 
-	fmt.Printf("Volume: %s (%d files)\n", r.VolumeName, len(r.File))
+	fmt.Printf("Volume: %s (%d files)\n", r.Volume, len(r.File))
 	for _, f := range r.File {
 		fmt.Printf("  %s: %d bytes\n", f.Name, f.Size)
 	}

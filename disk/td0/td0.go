@@ -19,6 +19,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -43,8 +45,10 @@ const (
 
 	// Sector and track markers.
 	commentFlag = 0x80 // file has a comment block
-	emptyFlag   = 0x30 // sector has no data or is empty
-	tracksEnd   = 0xff // end of track list
+
+	format    = "td0 %s: %w"
+	emptyFlag = 0x30 // sector has no data or is empty
+	tracksEnd = 0xff // end of track list
 
 	// Value offsets and units.
 	baseYear    = 1900 // year offset in comment date
@@ -84,6 +88,38 @@ type Comment struct {
 	Length uint16    // length of the comment text in bytes
 	Time   time.Time // date and time the comment was created
 	Text   string    // comment text with null bytes converted to newlines
+}
+
+// Image holds the TD0 header, optional comment block, and decoded raw disk image.
+type Image struct {
+	Header  Header
+	Comment Comment
+	Data    []byte
+}
+
+// Open opens the named TD0 file and decodes it.
+func Open(name string) (*Image, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf(format, "open "+name, err)
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+
+	return Read(f)
+}
+
+// Read reads and decodes a TD0 image from r.
+func Read(r io.Reader) (*Image, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, maxDecompressed+1))
+	if err != nil {
+		return nil, fmt.Errorf(format, "read", err)
+	}
+	if len(raw) > maxDecompressed {
+		return nil, fmt.Errorf("%w: input exceeds %d bytes", ErrEncoding, maxDecompressed)
+	}
+	return decode(raw)
 }
 
 // sector holds the location and decoded bytes of a single floppy sector.
@@ -186,6 +222,14 @@ func readComment(stream []byte) (Comment, int, error) {
 // Decode converts an image using normal or advanced compression into
 // a flat raw floppy disk image.
 func Decode(data []byte) ([]byte, error) {
+	img, err := decode(data)
+	if err != nil {
+		return nil, err
+	}
+	return img.Data, nil
+}
+
+func decode(data []byte) (*Image, error) {
 	header, err := ReadHeader(data)
 	if err != nil {
 		return nil, err
@@ -197,8 +241,10 @@ func Decode(data []byte) ([]byte, error) {
 	}
 
 	pos := 0
+	var comment Comment
 	if header.Stepping&commentFlag != 0 {
-		_, consumed, err := readComment(stream)
+		var consumed int
+		comment, consumed, err = readComment(stream)
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +272,11 @@ func Decode(data []byte) ([]byte, error) {
 		}
 	}
 
-	return assembleImage(sectors), nil
+	return &Image{
+		Header:  header,
+		Comment: comment,
+		Data:    assembleImage(sectors),
+	}, nil
 }
 
 // readSector reads one sector header and payload from stream at pos,
@@ -301,6 +351,9 @@ func data(raw []byte, size int) ([]byte, error) {
 		pattern := body[2:4]
 		b := make([]byte, 0, size)
 		for range count {
+			if len(b) >= size {
+				break
+			}
 			b = append(b, pattern[0], pattern[1])
 		}
 		return fitSize(b, size), nil
@@ -346,6 +399,9 @@ func decodeRLE(body []byte, size int) ([]byte, error) {
 		pattern := body[pos : pos+width]
 		pos += width
 		for range count {
+			if len(b) >= size {
+				break
+			}
 			b = append(b, pattern...)
 		}
 	}

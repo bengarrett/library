@@ -422,8 +422,8 @@ func (c *trackCollector) copy(num uint16, decoded []byte) {
 		c.disk = make([]byte, maxTracks*c.trackBytes)
 	}
 	off := int(num) * c.trackBytes
-	if off < len(c.disk) {
-		copy(c.disk[off:], decoded)
+	if off+c.trackBytes <= len(c.disk) {
+		copy(c.disk[off:off+c.trackBytes], decoded)
 	}
 }
 

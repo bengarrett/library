@@ -13,7 +13,7 @@ func Example() {
 		log.Fatal(err)
 	}
 	defer r.Close()
-	fmt.Printf("Volume: %s (FAT%d, %d files)\n", r.VolumeID, r.Type, len(r.File))
+	fmt.Printf("Volume: %s (FAT%d, %d files)\n", r.Volume, r.Type, len(r.File))
 	for _, f := range r.File {
 		fmt.Printf("  %s: %d bytes\n", f.Name, f.Size)
 	}

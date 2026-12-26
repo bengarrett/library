@@ -189,13 +189,14 @@ func (c *decoder) init(r io.Reader, squash bool) error {
 
 // next returns the unpacked LZW code word and handles any reset markers.
 func (c *decoder) next(r io.Reader, buf []byte) (int, error) {
-	val, err := c.code(r, buf)
-	if err != nil || val != reset {
-		return val, err
+	for {
+		val, err := c.code(r, buf)
+		if err != nil || val != reset {
+			return val, err
+		}
+		c.reset = true
+		c.nextFree = first - 1
 	}
-	c.reset = true
-	c.nextFree = first - 1
-	return c.code(r, buf)
 }
 
 // step adjusts the current bit width or resets it after a reset marker.

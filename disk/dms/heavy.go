@@ -179,10 +179,13 @@ func codeStarts(lengths []byte, limit int) ([maxCodeLen + 2]uint16, bool) {
 		return starts, false
 	}
 	const startShift = 16
+	var total uint32
 	for i := 1; i <= maxCodeLen; i++ {
+		weight := uint32(counts[i]) << (startShift - i)
+		total += weight
 		starts[i+1] = starts[i] + (counts[i] << (startShift - i))
 	}
-	return starts, starts[maxCodeLen+1] == 0
+	return starts, total == 1<<startShift
 }
 
 // build turns symbol bit lengths into a fast lookup table and overflow tree.

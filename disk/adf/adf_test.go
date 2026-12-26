@@ -104,7 +104,7 @@ func TestReadOFSAndFFS(t *testing.T) {
 		})
 		r, err := adf.NewReader(bytes.NewReader(img), int64(len(img)))
 		be.Err(t, err, nil)
-		be.Equal(t, r.VolumeName, "Workbench")
+		be.Equal(t, r.Volume, "Workbench")
 		be.Equal(t, r.FFS, tc.ffs)
 		be.Equal(t, len(r.File), 1)
 		be.Equal(t, r.File[0].Name, "README.TXT")

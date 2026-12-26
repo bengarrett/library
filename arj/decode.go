@@ -80,16 +80,16 @@ func (h *huffman) build(symbols int, lengths []byte) error {
 		count[l]++
 	}
 
-	var start [maxCodeLen + 2]uint16
+	var start [maxCodeLen + 2]uint32
 	for i := 1; i <= maxCodeLen; i++ {
-		start[i+1] = start[i] + (count[i] << (maxCodeLen - i))
+		start[i+1] = start[i] + (uint32(count[i]) << (maxCodeLen - i))
 	}
-	if start[maxCodeLen+1] != 0 {
+	if start[maxCodeLen+1] != 1<<maxCodeLen {
 		return ErrCorrupt
 	}
 
 	shift := maxCodeLen - h.width
-	var weight [maxCodeLen + 1]uint16
+	var weight [maxCodeLen + 1]uint32
 	for i := uint(1); i <= h.width; i++ {
 		start[i] >>= shift
 		weight[i] = 1 << (h.width - i)
@@ -119,7 +119,7 @@ func (h *huffman) build(symbols int, lengths []byte) error {
 }
 
 // insert places one symbol into the direct table or fallback binary tree.
-func (h *huffman) insert(symbol uint16, length uint, code, next uint16, shift uint, avail *uint16) error {
+func (h *huffman) insert(symbol uint16, length uint, code, next uint32, shift uint, avail *uint16) error {
 	if length <= h.width {
 		for i := code; i < next; i++ {
 			if int(i) >= len(h.table) {
@@ -130,7 +130,7 @@ func (h *huffman) insert(symbol uint16, length uint, code, next uint16, shift ui
 		return nil
 	}
 
-	mask := uint16(1 << (maxCodeLen - 1 - h.width))
+	mask := uint32(1 << (maxCodeLen - 1 - h.width))
 	node := &h.table[code>>shift]
 	for range length - h.width {
 		if *node == 0 {

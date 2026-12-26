@@ -82,16 +82,16 @@ func (h *table) build(symbols int, lengths []byte) error {
 		count[l]++
 	}
 
-	var start [maxCodeLen + 2]uint16
+	var start [maxCodeLen + 2]uint32
 	for i := 1; i <= maxCodeLen; i++ {
-		start[i+1] = start[i] + (count[i] << (maxCodeLen - i))
+		start[i+1] = start[i] + (uint32(count[i]) << (maxCodeLen - i))
 	}
-	if start[maxCodeLen+1] != 0 {
+	if start[maxCodeLen+1] != 1<<maxCodeLen {
 		return ErrCorrupt
 	}
 
 	shift := maxCodeLen - h.bits
-	var weight [maxCodeLen + 1]uint16
+	var weight [maxCodeLen + 1]uint32
 	for i := uint(1); i <= h.bits; i++ {
 		start[i] >>= shift
 		weight[i] = 1 << (h.bits - i)
@@ -121,7 +121,7 @@ func (h *table) build(symbols int, lengths []byte) error {
 }
 
 // insert places symbol into the direct lookup table or fallback binary tree.
-func (h *table) insert(symbol uint16, length uint, code, next uint16, shift uint, free *uint16) error {
+func (h *table) insert(symbol uint16, length uint, code, next uint32, shift uint, free *uint16) error {
 	if length <= h.bits {
 		for i := code; i < next; i++ {
 			if int(i) >= len(h.codes) {
@@ -132,7 +132,7 @@ func (h *table) insert(symbol uint16, length uint, code, next uint16, shift uint
 		return nil
 	}
 
-	mask := uint16(1 << (maxCodeLen - 1 - h.bits))
+	mask := uint32(1 << (maxCodeLen - 1 - h.bits))
 	bits := code
 	node := &h.codes[bits>>shift]
 	for range length - h.bits {

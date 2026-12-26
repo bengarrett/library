@@ -84,7 +84,7 @@ const (
 // Header represents a file header inside an archive.
 type Header struct {
 	Name           string    // entry filename or path
-	Compression    Method    // compression method identifier, such as "-lh5-"
+	Method         Method    // compression method identifier, such as "-lh5-"
 	CompressedSize uint32    // size of compressed data in bytes
 	Size           uint32    // size of original data in bytes
 	Modified       time.Time // last modification timestamp
@@ -104,12 +104,12 @@ type File struct {
 
 // Open returns a ReadCloser that provides access to the uncompressed file contents.
 func (f *File) Open() (io.ReadCloser, error) {
-	if f.IsDir || f.Compression == LHD {
+	if f.IsDir || f.Method == LHD {
 		return io.NopCloser(bytes.NewReader(nil)), nil
 	}
 
 	sr := io.NewSectionReader(f.r, f.offset, int64(f.CompressedSize))
-	b, err := decompress(sr, f.Compression, int(f.Size))
+	b, err := decompress(sr, f.Method, int(f.Size))
 	if err != nil {
 		return nil, fmt.Errorf(format, "open "+f.Name, err)
 	}
@@ -123,7 +123,7 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the entries of an archive.
 type Reader struct {
-	Files   []*File
+	File    []*File
 	Comment string // first comment found in the archive, if any
 }
 
@@ -152,7 +152,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		return nil, ErrFormat
 	}
 
-	return &Reader{Files: files, Comment: comment}, nil
+	return &Reader{File: files, Comment: comment}, nil
 }
 
 // ReadComment reads the first archive comment from r without decompressing any files.
@@ -248,8 +248,8 @@ func (r *Reader) ExtractAll(dst string, targets ...string) error {
 		target[strings.ToLower(filepath.Base(t))] = struct{}{}
 	}
 
-	for _, f := range r.Files {
-		if f.IsDir || f.Compression == LHD {
+	for _, f := range r.File {
+		if f.IsDir || f.Method == LHD {
 			continue
 		}
 		if len(target) > 0 {

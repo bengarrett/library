@@ -169,12 +169,16 @@ func readTree(r io.Reader) ([]huffNode, error) {
 // decodeHuffman decodes the bit stream using nodes until the special EOF token.
 func decodeHuffman(r io.Reader, nodes []huffNode) ([]byte, error) {
 	const maxBits = 7
+	br, ok := r.(io.ByteReader)
+	if !ok {
+		br = bufio.NewReader(r)
+	}
 	var buf bytes.Buffer
 	var chr byte
 	pos := maxBits + 1
 
 	for {
-		val, err := decodeSymbol(r, nodes, &chr, &pos)
+		val, err := decodeSymbol(br, nodes, &chr, &pos)
 		if err != nil {
 			return nil, err
 		}
@@ -188,22 +192,21 @@ func decodeHuffman(r io.Reader, nodes []huffNode) ([]byte, error) {
 	}
 }
 
-// decodeSymbol walks nodes using bits from r until it reaches a leaf symbol.
-func decodeSymbol(r io.Reader, nodes []huffNode, chr *byte, pos *int) (int16, error) {
+// decodeSymbol walks nodes using bits from br until it reaches a leaf symbol.
+func decodeSymbol(br io.ByteReader, nodes []huffNode, chr *byte, pos *int) (int16, error) {
 	const maxBits = 7
 	node := int16(0)
 	for node >= 0 {
 		*pos++
 		if *pos > maxBits {
-			var b [1]byte
-			_, err := io.ReadFull(r, b[:])
+			b, err := br.ReadByte()
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return 0, fmt.Errorf(format, "unexpected eof before special token", ErrTree)
 			}
 			if err != nil {
 				return 0, fmt.Errorf(format, "read", err)
 			}
-			*chr = b[0]
+			*chr = b
 			*pos = 0
 		}
 		bit := (*chr >> *pos) & 1

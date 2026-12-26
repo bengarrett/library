@@ -126,14 +126,14 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the files in a FAT disk image.
 type Reader struct {
-	File     []*File // files discovered in the image
-	VolumeID string  // volume label from the boot sector
-	Type     Type    // FAT12, FAT16, or FAT32
+	File   []*File // files discovered in the image
+	Volume string  // volume label from the boot sector
+	Type   Type    // FAT12, FAT16, or FAT32
 }
 
 // ReadCloser is a Reader that must be closed when no longer needed.
 type ReadCloser struct {
-	*Reader
+	Reader
 
 	f *os.File // underlying image file
 }
@@ -169,7 +169,7 @@ func OpenReader(name string) (*ReadCloser, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	return &ReadCloser{Reader: r, f: f}, nil
+	return &ReadCloser{Reader: *r, f: f}, nil
 }
 
 // NewReader returns a new Reader reading from r, which must have the given size.
@@ -194,9 +194,9 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	}
 
 	return &Reader{
-		File:     w.files,
-		VolumeID: fs.volumeID,
-		Type:     fs.fatType,
+		File:   w.files,
+		Volume: fs.volumeID,
+		Type:   fs.fatType,
 	}, nil
 }
 
@@ -309,7 +309,7 @@ func classify(clusters int64) Type {
 // extended extracts the volume label and FAT32 root directory cluster.
 func extended(sector []byte, t Type) (string, uint32) {
 	if t == FAT32 {
-		rootCluster := binary.LittleEndian.Uint32(sector[rootClust : rootClust+4])
+		rootCluster := binary.LittleEndian.Uint32(sector[rootClust:rootClust+4]) & fat32Mask
 		return strings.Trim(string(sector[label32:label32+labelLen]), " \x00"), rootCluster
 	}
 	return strings.Trim(string(sector[label16:label16+labelLen]), " \x00"), 0

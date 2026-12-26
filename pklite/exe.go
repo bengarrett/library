@@ -95,8 +95,7 @@ func put16(b []byte, v int) []byte {
 func readHeader(data []byte) (header, bool) {
 	var h header
 	if len(data) < headerSize ||
-		data[0] != 'M' && data[0] != 'Z' ||
-		data[1] != 'Z' && data[1] != 'M' {
+		(data[0] != 'M' || data[1] != 'Z') && (data[0] != 'Z' || data[1] != 'M') {
 		return h, false
 	}
 

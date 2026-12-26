@@ -25,11 +25,11 @@ func TestOpenReader(t *testing.T) {
 	be.Err(t, err, nil)
 	defer r.Close()
 
-	be.Equal(t, len(r.Files), 3)
+	be.Equal(t, len(r.File), 3)
 
 	methods := []zoo.Method{zoo.MethodStored, zoo.MethodLZW, zoo.MethodLZH}
-	for i, entry := range r.Files {
-		be.Equal(t, entry.Compression, methods[i])
+	for i, entry := range r.File {
+		be.Equal(t, entry.Method, methods[i])
 
 		rc, oErr := entry.Open()
 		be.Err(t, oErr, nil)
@@ -55,7 +55,7 @@ func TestExtractAll(t *testing.T) {
 	err = r.ExtractAll(dest)
 	be.Err(t, err, nil)
 
-	for _, entry := range r.Files {
+	for _, entry := range r.File {
 		st, sErr := os.Stat(filepath.Join(dest, entry.Name))
 		be.Err(t, sErr, nil)
 		be.Equal(t, st.Size(), int64(entry.Size))
@@ -75,7 +75,7 @@ func TestErrors(t *testing.T) {
 
 	r, err := zoo.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	be.Err(t, err, nil)
-	_, err = r.Files[0].Open()
+	_, err = r.File[0].Open()
 	be.Err(t, err, zoo.ErrCRC)
 }
 
@@ -191,7 +191,7 @@ func TestReaderComments(t *testing.T) {
 	r, err := zoo.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	be.Err(t, err, nil)
 	be.Equal(t, r.Comment, archCmt)
-	be.Equal(t, len(r.Files), 1)
-	be.Equal(t, r.Files[0].Name, "A.TXT")
-	be.Equal(t, r.Files[0].Comment, fileCmt)
+	be.Equal(t, len(r.File), 1)
+	be.Equal(t, r.File[0].Name, "A.TXT")
+	be.Equal(t, r.File[0].Comment, fileCmt)
 }

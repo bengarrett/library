@@ -115,7 +115,7 @@ func readLevel0(r io.ReaderAt, offset, size int64, probe []byte) (*File, int64, 
 	method := Method(b[methodOff : methodOff+methodLen])
 	return &File{
 		Name:           name,
-		Compression:    method,
+		Method:         method,
 		CompressedSize: compSize,
 		Size:           origSize,
 		Modified:       dostime.Local(dosDate, dosTime),
@@ -174,7 +174,7 @@ func readLevel1(r io.ReaderAt, offset, size int64, probe []byte) (*File, int64, 
 	method := Method(b[methodOff : methodOff+methodLen])
 	return &File{
 		Name:           name,
-		Compression:    method,
+		Method:         method,
 		CompressedSize: compSize,
 		Size:           binary.LittleEndian.Uint32(b[11:15]),
 		Modified:       mod,
@@ -238,7 +238,7 @@ func readLevel2(r io.ReaderAt, offset, size int64) (*File, int64, error) {
 	mod := time.Unix(int64(unixTime), 0)
 	return &File{
 		Name:           name,
-		Compression:    method,
+		Method:         method,
 		CompressedSize: compSize,
 		Size:           origSize,
 		Modified:       mod,
@@ -289,7 +289,7 @@ func readLevel3(r io.ReaderAt, offset, size int64) (*File, int64, error) {
 
 	return &File{
 		Name:           name,
-		Compression:    method,
+		Method:         method,
 		CompressedSize: compSize,
 		Size:           origSize,
 		Modified:       time.Unix(int64(unixTime), 0),

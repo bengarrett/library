@@ -85,13 +85,13 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the files in an ISO 9660 image.
 type Reader struct {
-	File     []*File // files discovered in the image
-	VolumeID string  // volume identifier from the descriptor
+	File   []*File // files discovered in the image
+	Volume string  // volume identifier from the descriptor
 }
 
 // ReadCloser is a Reader that must be closed when no longer needed.
 type ReadCloser struct {
-	*Reader
+	Reader
 
 	f *os.File
 }
@@ -127,7 +127,7 @@ func OpenReader(name string) (*ReadCloser, error) {
 		return nil, err
 	}
 
-	return &ReadCloser{Reader: r, f: f}, nil
+	return &ReadCloser{Reader: *r, f: f}, nil
 }
 
 // NewReader returns a new Reader reading from r, which must have the given size.
@@ -154,8 +154,8 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	}
 
 	return &Reader{
-		File:     w.files,
-		VolumeID: desc.id,
+		File:   w.files,
+		Volume: desc.id,
 	}, nil
 }
 

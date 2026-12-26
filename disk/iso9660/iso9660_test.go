@@ -24,7 +24,7 @@ func TestReadFromBinCue(t *testing.T) {
 
 	iso, err := iso9660.NewReader(bin, bin.Size())
 	be.Err(t, err, nil)
-	be.Equal(t, iso.VolumeID, "TESTDISC")
+	be.Equal(t, iso.Volume, "TESTDISC")
 	be.Equal(t, len(iso.File), 2)
 
 	for _, f := range iso.File {
@@ -155,7 +155,7 @@ func TestJolietSubdir(t *testing.T) {
 
 	r, err := iso9660.NewReader(bytes.NewReader(img), int64(len(img)))
 	be.Err(t, err, nil)
-	be.Equal(t, r.VolumeID, "PRIMARY_ID")
+	be.Equal(t, r.Volume, "PRIMARY_ID")
 	be.Equal(t, len(r.File), 1)
 	be.Equal(t, r.File[0].Name, "SubFolder/Long File Name.txt")
 

@@ -120,7 +120,7 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the entries of an ARJ archive.
 type Reader struct {
-	Files   []*File // archive entries
+	File    []*File // archive entries
 	Comment string  // optional archive comment
 }
 
@@ -156,7 +156,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	}
 
 	return &Reader{
-		Files:   files,
+		File:    files,
 		Comment: archiveComment,
 	}, nil
 }
@@ -375,7 +375,7 @@ func (r *Reader) ExtractAll(dst string, targets ...string) error {
 		target[strings.ToLower(filepath.Base(t))] = struct{}{}
 	}
 
-	for _, f := range r.Files {
+	for _, f := range r.File {
 		if f.IsDir {
 			continue
 		}

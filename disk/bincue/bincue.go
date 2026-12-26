@@ -121,7 +121,7 @@ type Reader struct {
 
 // ReadCloser is a Reader that must be closed when no longer needed.
 type ReadCloser struct {
-	*Reader
+	Reader
 
 	f *os.File
 }
@@ -154,7 +154,7 @@ func OpenReader(name string) (*ReadCloser, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	return &ReadCloser{Reader: r, f: f}, nil
+	return &ReadCloser{Reader: *r, f: f}, nil
 }
 
 // NewReader autodetects the sector mode of r and returns a logical Reader.
@@ -216,6 +216,12 @@ func (r *Reader) ReadAt(p []byte, offset int64) (int, error) {
 		total += n
 		offset += int64(n)
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				if total == len(p) {
+					return total, nil
+				}
+				return total, io.EOF
+			}
 			return total, fmt.Errorf(format, fmt.Sprintf("read sector %d", sector), err)
 		}
 	}

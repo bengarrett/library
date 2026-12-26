@@ -14,7 +14,7 @@ func Example() {
 	}
 	defer r.Close()
 
-	for _, f := range r.Files {
+	for _, f := range r.File {
 		fmt.Printf("%s: %dB (CRC 0x%04X)\n", f.Name, f.Size, f.CRC)
 	}
 	// Output:

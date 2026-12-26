@@ -14,8 +14,8 @@ func Example() {
 	}
 	defer r.Close()
 
-	for _, f := range r.Files {
-		fmt.Printf("%s: method %d, %dB (CRC 0x%04X)\n", f.Name, f.Compression, f.Size, f.CRC)
+	for _, f := range r.File {
+		fmt.Printf("%s: method %d, %dB (CRC 0x%04X)\n", f.Name, f.Method, f.Size, f.CRC)
 	}
 	// Output:
 	// TESTDAT1.TXT: method 0, 2009B (CRC 0xE60D)

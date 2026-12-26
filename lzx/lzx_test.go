@@ -165,8 +165,8 @@ func TestErrors(t *testing.T) {
 		t.Fatalf("NewReader failed: %v", err)
 	}
 	_, err = r.File[0].Open()
-	if !errors.Is(err, lzx.ErrCRCMismatch) {
-		t.Fatalf("got %v, want ErrCRCMismatch", err)
+	if !errors.Is(err, lzx.ErrCRC) {
+		t.Fatalf("got %v, want ErrCRC", err)
 	}
 
 	badMethod := buildTestArchive(buildTestMember(testMember{
@@ -198,8 +198,8 @@ func TestErrors(t *testing.T) {
 	}))
 	badHdrCRC[sigSize+offHdrCRC] ^= 0xFF
 	_, err = lzx.NewReader(bytes.NewReader(badHdrCRC), int64(len(badHdrCRC)))
-	if !errors.Is(err, lzx.ErrCRCMismatch) {
-		t.Fatalf("got %v, want ErrCRCMismatch", err)
+	if !errors.Is(err, lzx.ErrCRC) {
+		t.Fatalf("got %v, want ErrCRC", err)
 	}
 
 	merged := buildTestMember(testMember{

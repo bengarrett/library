@@ -436,10 +436,10 @@ func (d *decoder) literal() error {
 	if d.opt.extra {
 		c ^= d.br.n
 	}
-	d.out = append(d.out, c)
-	if len(d.out) > MaxSize {
+	if len(d.out) >= MaxSize {
 		return ErrCorrupt
 	}
+	d.out = append(d.out, c)
 	return nil
 }
 
