@@ -212,7 +212,7 @@ func TestErrors(t *testing.T) {
 
 	t.Run("unsupported packer", func(t *testing.T) {
 		t.Parallel()
-		archive := buildTestXPK("NUKE", 0, 0, nil)
+		archive := buildTestXPK("SQSH", 0, 0, nil)
 		xr, err := xpk.NewReader(bytes.NewReader(archive), int64(len(archive)))
 		if err != nil {
 			t.Fatalf("NewReader: %v", err)

@@ -11,12 +11,15 @@
 //
 // The package also supports [Huffman] squeezed streams that are known
 // as Method 4 used in ARC by Thom Henderson of
-// System Enhancement Associates (SEA).
+// System Enhancement Associates (SEA), and the optional 8-byte
+// timestamp extension documented in SQDATE.DOC (Paul J. Homchick, 1985)
+// and on the [Squeeze] wiki page.
 //
 // The core of this package was prompted using Gemini 4 Neon in December 2026.
 // I have then reviewed, documented, and refactored when needed.
 //
 // [Huffman]: https://stuff.mit.edu/afs/sipb/user/mkgray/ath/afs/oldfiles/ath/oldfiles/jik/sipbsrc/sun4m_51/arc/arcusq.c
+// [Squeeze]: https://fileformats.archiveteam.org/wiki/Squeeze
 package squeeze
 
 import (

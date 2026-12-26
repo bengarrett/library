@@ -17,8 +17,10 @@
 //   - Steven Greenberg CP/M Uncrunch v1.
 //   - Terry A. Welch: "A Technique for High-Performance Data Compression"
 //   - Donald E. Knuth: The Art of Computer Programming, Vol. 3 (Sorting and Searching)
+//   - [ARC] informational records (methods 20 and 21 for archive and file comments).
 //
 // [ARC for Unix]: https://github.com/hyc/arc
+// [ARC]: https://fileformats.archiveteam.org/wiki/ARC_(compression_format)
 //
 //nolint:gosmopolitan,gochecknoglobals
 package arc

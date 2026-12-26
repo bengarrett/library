@@ -2,12 +2,16 @@
 //
 // The name XPK is derived from [eXternal PacKer]. The format
 // can pack using any number of compression schemes, and this implementation
-// supports GZIP, BZP2, and NONE.
+// supports GZIP, BZP2 (xpkBZP2.library by Oliver Roberts, decoded via Go's
+// [compress/bzip2]), NUKE (LZ77 with split forward/backward streams, referencing
+// [xpk_Source.lha] and [ancient]), and NONE.
 //
 // The core of this package was prompted using Gemini 4 Neon in December 2026.
 // I have then reviewed, documented, and refactored when needed.
 //
-// [external packer]: https://fileformats.archiveteam.org/wiki/XPK
+// [eXternal PacKer]: https://fileformats.archiveteam.org/wiki/XPK
+// [xpk_Source.lha]: https://aminet.net/package/util/pack/xpk_Source.lha
+// [ancient]: https://github.com/temisu/ancient
 package xpk
 
 import (
@@ -54,6 +58,7 @@ const (
 	PackerNone  Packer = "NONE" // uncompressed data
 	PackerGzip  Packer = "GZIP" // zlib deflate compression
 	PackerBzip2 Packer = "BZP2" // bzip2 compression
+	PackerNuke  Packer = "NUKE" // LZ77 compression with split streams
 )
 
 // Header describes an XPKF container.
@@ -106,14 +111,17 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 
 // chunkHeader holds the basic details read from the start of a chunk.
 type chunkHeader struct {
-	kind   byte  // chunk kind, such as raw, packed, or end
-	length int64 // packed data length in bytes
-	size   int64 // header length in bytes
+	kind         byte  // chunk kind, such as raw, packed, or end
+	length       int64 // packed data length in bytes
+	uncompressed int64 // original uncompressed chunk size in bytes
+	size         int64 // header length in bytes
 }
 
 // Open unpacks the file and returns a reader for the original data.
 func (r *Reader) Open() (io.ReadCloser, error) {
-	if r.Packer != PackerGzip && r.Packer != PackerBzip2 && r.Packer != PackerNone {
+	switch r.Packer {
+	case PackerNone, PackerGzip, PackerBzip2, PackerNuke:
+	default:
 		return nil, fmt.Errorf("%w: %s", ErrPacker, r.Packer)
 	}
 
@@ -140,7 +148,7 @@ func (r *Reader) Open() (io.ReadCloser, error) {
 		}
 
 		sr := io.NewSectionReader(r.r, offset, ch.length)
-		err = r.unpack(&out, sr, ch.kind)
+		err = r.unpack(&out, sr, ch)
 		if err != nil {
 			return nil, err
 		}
@@ -153,8 +161,8 @@ func (r *Reader) Open() (io.ReadCloser, error) {
 }
 
 // unpack writes a single raw or packed chunk into dst.
-func (r *Reader) unpack(dst *bytes.Buffer, src io.Reader, kind byte) error {
-	switch kind {
+func (r *Reader) unpack(dst *bytes.Buffer, src io.Reader, ch chunkHeader) error {
+	switch ch.kind {
 	case chunkRaw:
 		_, err := io.Copy(dst, src)
 		if err != nil {
@@ -174,12 +182,14 @@ func (r *Reader) unpack(dst *bytes.Buffer, src io.Reader, kind byte) error {
 			return copyZlib(dst, src)
 		case PackerBzip2:
 			return copyBzip2(dst, src)
+		case PackerNuke:
+			return copyNuke(dst, src, ch.uncompressed)
 		default:
 			return fmt.Errorf("%w: %s", ErrPacker, r.Packer)
 		}
 
 	default:
-		return fmt.Errorf("%w: unknown chunk kind %d", ErrCorrupt, kind)
+		return fmt.Errorf("%w: unknown chunk kind %d", ErrCorrupt, ch.kind)
 	}
 }
 
@@ -204,10 +214,12 @@ func (r *Reader) read(pos int64, long bool) (chunkHeader, bool, error) {
 	}
 
 	length := int64(binary.BigEndian.Uint16(buf[4:6]))
+	uncompressed := int64(binary.BigEndian.Uint16(buf[6:8]))
 	if long {
 		length = int64(binary.BigEndian.Uint32(buf[4:8]))
+		uncompressed = int64(binary.BigEndian.Uint32(buf[8:12]))
 	}
-	return chunkHeader{kind: buf[0], length: length, size: size}, true, nil
+	return chunkHeader{kind: buf[0], length: length, uncompressed: uncompressed, size: size}, true, nil
 }
 
 // copyBzip2 unpacks a single bzip2 chunk into dst.

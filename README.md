@@ -28,7 +28,7 @@ I created the Library package because I needed a reliable way to handle these ol
 | [squeeze](squeeze/squeeze.go)            | Compressed | `.?Q?`         | [Squeeze](https://fileformats.archiveteam.org/wiki/Squeeze) files                                                                        |
 | [szdd](szdd/szdd.go)                     | Compressed | `.??_`         | [SZDD](https://fileformats.archiveteam.org/wiki/MS-DOS_installation_compression) files made with `COMPRESS.EXE` for MS-DOS 5+            |
 | [pklite](pklite/pklite.go)               | Compressed | `.COM`, `.EXE` | [PKLITE](https://fileformats.archiveteam.org/wiki/PKLITE) by PKWARE compressed DOS executables                                           |
-| [xpk](xpk/xpk.go)                        | Compressed |                | Amiga [XPK](https://fileformats.archiveteam.org/wiki/XPK) containers: GZIP, BZP2, and NONE                                               |
+| [xpk](xpk/xpk.go)                        | Compressed |                | Amiga [XPK](https://fileformats.archiveteam.org/wiki/XPK) containers: GZIP, BZP2, NUKE, and NONE                                         |
 | [zip/unshrink](zip/unshrink/unshrink.go) | Register   | `.ZIP`         | Unshrink [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using the Shrink method                                               |
 | [zip/expand](zip/expand/expand.go)       | Register   | `.ZIP`         | Expand [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using the Reduce method                                                 |
 | [zip/explode](zip/explode/explode.go)    | Register   | `.ZIP`         | Explode [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using the Implode method                                               |
@@ -177,6 +177,25 @@ Combine or interchange these with Library to give your applications even wider a
 - Zstandard, LZ4, Brotli - [klauspost/compress](https://github.com/klauspost/compress)
 - A multiple format wrapper - [mholt/archives](https://github.com/mholt/archives)
 
+### Third party non-Go packages
+
+Reference implementations and decompression libraries used while building or documenting Library. All are written in C unless noted otherwise:
+
+- Amiga/Atari packers including XPK sub-packers - [temisu/ancient](https://github.com/temisu/ancient) (C++17)
+- Amiga DMS disk images - [timofonic-retro/xdms](https://github.com/timofonic-retro/xdms)
+- Amiga XPK framework and sub-libraries - [xpk_Source.lha](https://aminet.net/package/util/pack/xpk_Source.lha) (C/68k asm)
+- ARC archives - [hyc/arc](https://github.com/hyc/arc)
+- ARJ archives - [Open-source ARJ](https://arj.sourceforge.net/), [tripsin/unarj](https://github.com/tripsin/unarj/)
+- CP/M LBR archives - [skissane/lar](https://github.com/skissane/lar)
+- Legacy ZIP Shrink, Reduce, and Implode - [jsummers/oldunzip](https://github.com/jsummers/oldunzip), [hwzip](https://www.hanshq.net/zip2.html)
+- LHA, LZH, and LArc archives - [fragglet/lhasa](https://fragglet.github.io/lhasa/)
+- PAK and retro Amiga/PC archives - [MacPaw/XADMaster](https://github.com/MacPaw/XADMaster/) (C/Obj-C)
+- PKLITE, Unix compress, DWC, and SZDD - [jsummers/deark](https://github.com/jsummers/deark)
+- PKWARE DCL Implode - [madler/zlib contrib/blast](https://github.com/madler/zlib/tree/master/contrib/blast)
+- SZDD and KWAJ - [libmspack](https://www.cabextract.org.uk/libmspack/doc/szdd_kwaj_format.html)
+- Unix `.Z` compress - [vapier/ncompress](https://github.com/vapier/ncompress)
+- ZOO archives - [jduerstock/zoo](https://github.com/jduerstock/zoo)
+
 ### Potential formats
 
 #### PC and Microsoft DOS
@@ -231,4 +250,10 @@ Combine or interchange these with Library to give your applications even wider a
 #### Enhancements to existing packages
 
 - SFX - Self-extracting support for ARJ, LHA, and ARC by scanning past the leading executable stub.
+- XPK - Additional sub-packers not yet supported (reference source in [temisu/ancient](https://github.com/temisu/ancient) and Aminet's [xpk_Source.lha](https://aminet.net/package/util/pack/xpk_Source.lha)):
+  - **BLZW** (by Bryan Ford) — Classic LZW compression, similar to Unix `compress`. **Easy** — small standalone decoder, very close to `library/compressz`.
+  - **RAKE** (by Karsten Dageförde) — LZ77 variant built for fast decompression, using static Huffman coding for lengths and three-step offset coding. **Medium** — clean algorithm, mostly careful bit-layout matching.
+  - **MASH** (by Zdenek Kabelac) — LZRW-based packer with Huffman-coded offsets/lengths, popular for general data and backups. **Medium** — roughly similar size to `lha`'s static decoder.
+  - **SQSH** (by John Hendrikx) — Specialized packer tuned for 8-bit Amiga audio samples and tracker modules (delta-encoded DPCM + adaptive coding). **Medium** — straightforward once the sample-delta rules are handled.
+  - **SHRI** (by Matthias Meixner) — Older Huffman + LZ packer found on early XPK disks. **Medium–hard** — more stateful with fewer clean reference specs than the others.
 - ZIP - ZipCrypto (traditional PKWARE encryption), spanned/multi-volume archives, and registering method 10 (PKWARE DCL Implode via `dcl`). Later non-Deflate methods (Deflate64, BZIP2, LZMA, Zstd, PPMd) are also unsupported by `archive/zip`.
