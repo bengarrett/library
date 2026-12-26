@@ -23,9 +23,11 @@ package expand
 import (
 	"archive/zip"
 	"bufio"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sync"
 )
 
@@ -44,6 +46,17 @@ const (
 	mask    = 0xFF // masks a decoded value to one byte
 
 	format = "expand %s: %w"
+
+	zipSig      = 0x04034b50 // local file header signature
+	headerLen   = 30         // local file header length in bytes
+	flagOff     = 6          // general purpose bit flag offset
+	uncompOff   = 22         // uncompressed size field offset
+	nameOff     = 26         // filename length offset
+	extraOff    = 28         // extra field length offset
+	flagDesc    = 1 << 3     // bit flag indicating trailing data descriptor
+	maxNameLen  = 65_535     // maximum filename length
+	maxExtraLen = 65_535     // maximum extra field length
+	maxLookback = headerLen + maxNameLen + maxExtraLen
 )
 
 var registerOnce sync.Once
@@ -77,6 +90,8 @@ type expand struct {
 	window    [winSize]byte    // sliding dictionary of recent output
 	pos       int              // next write position in window
 	written   int64            // total decoded bytes emitted so far
+	limit     int64            // uncompressed size from ZIP local header, when known
+	hasLimit  bool             // true when limit holds a valid uncompressed size
 	buf       []byte           // pending decoded bytes not yet returned
 	offset    int              // read offset into buf
 	err       error            // sticky error to return once buf drains
@@ -86,6 +101,7 @@ type expand struct {
 func dcomp(r io.Reader, method uint16) io.ReadCloser {
 	const size = 512
 	factor := int(method - 1)
+	limit, hasLimit := findUncompressedSize(r)
 	return &expand{
 		r:         bufio.NewReader(r),
 		factor:    factor,
@@ -97,10 +113,56 @@ func dcomp(r io.Reader, method uint16) io.ReadCloser {
 		window:    [winSize]byte{},
 		pos:       0,
 		written:   0,
+		limit:     limit,
+		hasLimit:  hasLimit,
 		buf:       make([]byte, 0, size),
 		offset:    0,
 		err:       nil,
 	}
+}
+
+// findUncompressedSize inspects the ZIP local file header preceding an
+// [io.SectionReader] to learn the entry's uncompressed size. Reduce streams
+// have no end-of-stream symbol, so trailing padding bits can otherwise emit
+// extra bytes past UncompressedSize64.
+func findUncompressedSize(r io.Reader) (int64, bool) {
+	sr, ok := any(r).(interface {
+		Outer() (io.ReaderAt, int64, int64)
+	})
+	if !ok {
+		return 0, false
+	}
+	outer, off, _ := sr.Outer()
+	if outer == nil || off < headerLen {
+		return 0, false
+	}
+
+	size := min(off, maxLookback)
+	buf := make([]byte, size)
+	start := off - size
+	n, err := outer.ReadAt(buf, start)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return 0, false
+	}
+	buf = buf[:n]
+
+	for i := len(buf) - headerLen; i >= 0; i-- {
+		if binary.LittleEndian.Uint32(buf[i:i+4]) != zipSig {
+			continue
+		}
+		fname := int64(binary.LittleEndian.Uint16(buf[i+nameOff : i+nameOff+2]))
+		extra := int64(binary.LittleEndian.Uint16(buf[i+extraOff : i+extraOff+2]))
+		if start+int64(i)+headerLen+fname+extra != off {
+			continue
+		}
+		flags := binary.LittleEndian.Uint16(buf[i+flagOff : i+flagOff+2])
+		uncomp := binary.LittleEndian.Uint32(buf[i+uncompOff : i+uncompOff+4])
+		if uncomp == math.MaxUint32 || (flags&flagDesc != 0 && uncomp == 0) {
+			return 0, false
+		}
+		return int64(uncomp), true
+	}
+	return 0, false
 }
 
 func dcomp2(r io.Reader) io.ReadCloser {
@@ -128,6 +190,9 @@ func (e *expand) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	if e.hasLimit && e.limit == 0 {
+		return 0, io.EOF
+	}
 
 	if !e.loaded {
 		err := e.loadFollowers()
@@ -142,6 +207,9 @@ func (e *expand) Read(p []byte) (int, error) {
 	for e.offset >= len(e.buf) {
 		if e.err != nil {
 			return 0, e.err
+		}
+		if e.hasLimit && e.written >= e.limit {
+			return 0, io.EOF
 		}
 		e.buf = e.buf[:0]
 		e.offset = 0
@@ -342,6 +410,9 @@ func (e *expand) next() error {
 
 // emitByte writes b to the sliding window and pending output buffer.
 func (e *expand) emitByte(b byte) {
+	if e.hasLimit && e.written >= e.limit {
+		return
+	}
 	e.window[e.pos] = b
 	e.pos = (e.pos + 1) % winSize
 	e.written++
