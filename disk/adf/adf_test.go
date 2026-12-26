@@ -175,3 +175,21 @@ func TestEmptyFile(t *testing.T) {
 	be.Err(t, err, nil)
 	be.Equal(t, len(got), 0)
 }
+
+func TestRootTimestamps(t *testing.T) {
+	t.Parallel()
+
+	img := buildADF(t, true, "Stamped", map[string][]byte{"a.txt": []byte("hi")})
+	rootOff := 880 * testBlockSize
+	binary.BigEndian.PutUint32(img[rootOff+472:], 5479) // 1993-01-01
+	binary.BigEndian.PutUint32(img[rootOff+484:], 4748) // 1991-01-01
+
+	r, err := adf.NewReader(bytes.NewReader(img), int64(len(img)))
+	be.Err(t, err, nil)
+	be.Equal(t, r.Modified.Year(), 1993)
+	be.Equal(t, r.Modified.Month(), time.January)
+	be.Equal(t, r.Modified.Day(), 1)
+	be.Equal(t, r.Created.Year(), 1991)
+	be.Equal(t, r.Created.Month(), time.January)
+	be.Equal(t, r.Created.Day(), 1)
+}

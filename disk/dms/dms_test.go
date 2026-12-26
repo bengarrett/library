@@ -612,6 +612,35 @@ func TestModeString(t *testing.T) {
 	be.Equal(t, dms.Mode(99).String(), "unknown(99)")
 }
 
+func TestDiskTypeAndInfo(t *testing.T) {
+	t.Parallel()
+
+	be.Equal(t, dms.DiskOFS0.String(), "AmigaOS 1.0 OFS")
+	be.Equal(t, dms.DiskOFS.String(), "AmigaOS 1.0 OFS")
+	be.Equal(t, dms.DiskFFS.String(), "AmigaOS 2.0 FFS")
+	be.Equal(t, dms.DiskOFSIntl.String(), "AmigaOS 3.0 OFS / International")
+	be.Equal(t, dms.DiskFFSIntl.String(), "AmigaOS 3.0 FFS / International")
+	be.Equal(t, dms.DiskOFSDC.String(), "AmigaOS 3.0 OFS / Dir Cache")
+	be.Equal(t, dms.DiskFFSDC.String(), "AmigaOS 3.0 FFS / Dir Cache")
+	be.Equal(t, dms.DiskFMS.String(), "FMS Amiga System File")
+	be.Equal(t, dms.DiskType(99).String(), "unknown(99)")
+
+	var hdr [hdrLen]byte
+	copy(hdr[0:4], "DMS!")
+	binary.BigEndian.PutUint16(hdr[0x08:0x0A], 0xFFFF) // must NOT bleed into Info
+	binary.BigEndian.PutUint16(hdr[0x0A:0x0C], dms.InfoBanner|dms.InfoRegistered)
+	binary.BigEndian.PutUint32(hdr[0x18:0x1C], 901120)
+	binary.BigEndian.PutUint16(hdr[0x28:0x2A], 9) // old wrong diskTypeOff must be ignored
+	binary.BigEndian.PutUint16(hdr[0x32:0x34], uint16(dms.DiskFFS))
+
+	got, err := dms.ReadHeader(bytes.NewReader(hdr[:]))
+	be.Err(t, err, nil)
+	be.Equal(t, got.Info, uint32(dms.InfoBanner|dms.InfoRegistered))
+	be.Equal(t, got.DiskType, dms.DiskFFS)
+	be.Equal(t, got.UnpackedSize, uint32(901120))
+	be.Equal(t, got.DiskSize, uint32(901120))
+}
+
 func TestReadDiskTrack(t *testing.T) {
 	t.Parallel()
 

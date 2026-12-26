@@ -53,16 +53,18 @@ const (
 	secFile    uint32 = 0xFFFFFFFD // file header, -3 as uint32
 
 	// Offsets within 512-byte header and extension blocks.
-	offType    = 0   // primary block type
-	offTable   = 24  // directory hash table or file data pointers
-	tableSize  = 72  // entries in the hash table
-	offSize    = 324 // file size in bytes
-	offComment = 328 // length-prefixed comment string
-	offDate    = 420 // last modified timestamp
-	offName    = 432 // length-prefixed file or volume name
-	offChain   = 496 // next block in hash collision chain
-	offExt     = 504 // next extension list block
-	offSecType = 508 // secondary block type
+	offType     = 0   // primary block type
+	offTable    = 24  // directory hash table or file data pointers
+	tableSize   = 72  // entries in the hash table
+	offSize     = 324 // file size in bytes
+	offComment  = 328 // length-prefixed comment string
+	offDate     = 420 // last modified timestamp (or root alteration date)
+	offName     = 432 // length-prefixed file or volume name
+	offDiskDate = 472 // last disk alteration timestamp in the root block
+	offCreated  = 484 // filesystem creation timestamp in the root block
+	offChain    = 496 // next block in hash collision chain
+	offExt      = 504 // next extension list block
+	offSecType  = 508 // secondary block type
 
 	// Original File System data block header fields.
 	headers     = 24                  // OFS data block header bytes
@@ -79,9 +81,11 @@ const (
 
 // Reader provides read-only access to files inside an Amiga ADF image.
 type Reader struct {
-	Volume string  // disk volume label
-	FFS    bool    // true for fast file system, false for original
-	File   []*File // files discovered in the image
+	Volume   string    // disk volume label
+	FFS      bool      // true for fast file system, false for original
+	Modified time.Time // last disk alteration time from the root block, zero if unset
+	Created  time.Time // filesystem creation time from the root block, zero if unset
+	File     []*File   // files discovered in the image
 
 	r      io.ReaderAt
 	blocks uint32
@@ -163,11 +167,13 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	block := blocks / rootDiv
 
 	rd := &Reader{
-		Volume: "",
-		FFS:    boot[3]&1 != 0,
-		File:   nil,
-		r:      r,
-		blocks: blocks,
+		Volume:   "",
+		FFS:      boot[3]&1 != 0,
+		Modified: time.Time{},
+		Created:  time.Time{},
+		File:     nil,
+		r:        r,
+		blocks:   blocks,
 	}
 
 	var root [blockSize]byte
@@ -181,6 +187,8 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	}
 
 	rd.Volume = basic(root[offName:], maxNames)
+	rd.Modified = amiga(root[offDiskDate:])
+	rd.Created = amiga(root[offCreated:])
 	visited := map[uint32]bool{block: true}
 	err = rd.walkDir(&root, "", visited)
 	if err != nil {

@@ -47,7 +47,7 @@ const (
 	magicSize  = 4
 
 	// Archive header offsets.
-	infoOff     = 0x08
+	infoOff     = 0x0A // 16-bit geninfo flags (xDMS b1[10..11])
 	dateOff     = 0x0C
 	trackLoOff  = 0x10
 	trackHiOff  = 0x12
@@ -57,14 +57,21 @@ const (
 	cpuRevOff   = 0x22
 	computerOff = 0x24
 	osOff       = 0x26
-	diskTypeOff = 0x28
 	creatorOff  = 0x2E
-	diskSizeOff = 0x30
+	diskTypeOff = 0x32 // 16-bit disk type (xDMS b1[50..51])
 	modeOff     = 0x34
 
-	// Archive info flags.
-	flagEncrypt = 1 << 1
-	flagHD      = 1 << 4
+	// InfoNoZero and the following constants define archive info flag bits
+	// (from xDMS geninfo at offset 0x0A).
+	InfoNoZero     = 1 << 0
+	InfoEncrypted  = 1 << 1
+	InfoAppends    = 1 << 2
+	InfoBanner     = 1 << 3
+	InfoHD         = 1 << 4
+	InfoMSDOS      = 1 << 5
+	InfoDevFixed   = 1 << 6
+	InfoRegistered = 1 << 7
+	InfoFileID     = 1 << 8
 
 	// Track header offsets.
 	trackNumOff   = 2
@@ -124,27 +131,66 @@ func (m Mode) String() string {
 	}
 }
 
+// DiskType identifies the disk format code stored at header offset 0x32.
+type DiskType uint16
+
+const (
+	DiskOFS0    DiskType = 0 // AmigaOS 1.0 OFS (or non-DOS)
+	DiskOFS     DiskType = 1 // AmigaOS 1.0 OFS (or non-DOS)
+	DiskFFS     DiskType = 2 // AmigaOS 2.0 FFS
+	DiskOFSIntl DiskType = 3 // AmigaOS 3.0 OFS / International
+	DiskFFSIntl DiskType = 4 // AmigaOS 3.0 FFS / International
+	DiskOFSDC   DiskType = 5 // AmigaOS 3.0 OFS / Dir Cache
+	DiskFFSDC   DiskType = 6 // AmigaOS 3.0 FFS / Dir Cache
+	DiskFMS     DiskType = 7 // FMS Amiga System File
+)
+
+// String returns the name of the disk format.
+func (d DiskType) String() string {
+	switch d {
+	case DiskOFS0, DiskOFS:
+		return "AmigaOS 1.0 OFS"
+	case DiskFFS:
+		return "AmigaOS 2.0 FFS"
+	case DiskOFSIntl:
+		return "AmigaOS 3.0 OFS / International"
+	case DiskFFSIntl:
+		return "AmigaOS 3.0 FFS / International"
+	case DiskOFSDC:
+		return "AmigaOS 3.0 OFS / Dir Cache"
+	case DiskFFSDC:
+		return "AmigaOS 3.0 FFS / Dir Cache"
+	case DiskFMS:
+		return "FMS Amiga System File"
+	default:
+		return fmt.Sprintf("unknown(%d)", d)
+	}
+}
+
 // Header holds metadata from the DMS archive header.
 type Header struct {
-	Info         uint32 // archive flags
-	Date         uint32 // creation time as Unix seconds
-	TrackLo      uint16 // first track stored
-	TrackHi      uint16 // last track stored
-	PackedSize   uint32 // total compressed size in bytes
-	UnpackedSize uint32 // total uncompressed size in bytes
-	CPU          uint16 // processor family code
-	CPURev       uint16 // processor revision code
-	Computer     uint16 // Amiga model code
-	OS           uint16 // Kickstart version code
-	DiskType     uint16 // disk format code
-	CreatorVer   uint16 // DMS version in hundredths (e.g. 111 is v1.11)
-	DiskSize     uint32 // original disk size in bytes
-	Mode         Mode   // compression mode used
+	Info         uint32   // archive flags (InfoNoZero..InfoFileID)
+	Date         uint32   // creation time as Unix seconds
+	TrackLo      uint16   // first track stored
+	TrackHi      uint16   // last track stored
+	PackedSize   uint32   // total compressed size in bytes
+	UnpackedSize uint32   // total uncompressed size in bytes
+	CPU          uint16   // processor family code
+	CPURev       uint16   // processor revision code
+	Computer     uint16   // Amiga model code
+	OS           uint16   // Kickstart version code
+	DiskType     DiskType // disk format code
+	CreatorVer   uint16   // DMS version in hundredths (e.g. 111 is v1.11)
+	// DiskSize mirrors UnpackedSize (offset 0x30 previously overlapped DiskType at 0x32).
+	//
+	// Deprecated: use UnpackedSize instead.
+	DiskSize uint32
+	Mode     Mode // compression mode used
 }
 
 // Encrypted reports whether the archive is password-protected.
 func (h Header) Encrypted() bool {
-	return h.Info&flagEncrypt != 0
+	return h.Info&InfoEncrypted != 0
 }
 
 // Image holds the archive header, decompressed disk data, banners, and FILE_ID.DIZ.
@@ -169,20 +215,21 @@ func parseHeader(buf [headerSize]byte) (Header, error) {
 	} else {
 		mode = Mode(math.MaxUint8)
 	}
+	unpacked := binary.BigEndian.Uint32(buf[unpackedOff : unpackedOff+4])
 	return Header{
-		Info:         binary.BigEndian.Uint32(buf[infoOff : infoOff+4]),
+		Info:         uint32(binary.BigEndian.Uint16(buf[infoOff : infoOff+2])),
 		Date:         binary.BigEndian.Uint32(buf[dateOff : dateOff+4]),
 		TrackLo:      binary.BigEndian.Uint16(buf[trackLoOff : trackLoOff+2]),
 		TrackHi:      binary.BigEndian.Uint16(buf[trackHiOff : trackHiOff+2]),
 		PackedSize:   binary.BigEndian.Uint32(buf[packedOff : packedOff+4]),
-		UnpackedSize: binary.BigEndian.Uint32(buf[unpackedOff : unpackedOff+4]),
+		UnpackedSize: unpacked,
 		CPU:          binary.BigEndian.Uint16(buf[cpuOff : cpuOff+2]),
 		CPURev:       binary.BigEndian.Uint16(buf[cpuRevOff : cpuRevOff+2]),
 		Computer:     binary.BigEndian.Uint16(buf[computerOff : computerOff+2]),
 		OS:           binary.BigEndian.Uint16(buf[osOff : osOff+2]),
-		DiskType:     binary.BigEndian.Uint16(buf[diskTypeOff : diskTypeOff+2]),
+		DiskType:     DiskType(binary.BigEndian.Uint16(buf[diskTypeOff : diskTypeOff+2])),
 		CreatorVer:   binary.BigEndian.Uint16(buf[creatorOff : creatorOff+2]),
-		DiskSize:     binary.BigEndian.Uint32(buf[diskSizeOff : diskSizeOff+4]),
+		DiskSize:     unpacked,
 		Mode:         mode,
 	}, nil
 }
@@ -435,7 +482,7 @@ func (th *trackHeader) skippable() bool {
 // tracks reads every banner, FILE_ID.DIZ, and floppy track from r.
 func tracks(r io.Reader, hdr Header, key *uint16) (trackCollector, error) {
 	trackBytes := ddTrackSize
-	if hdr.Info&flagHD != 0 {
+	if hdr.Info&InfoHD != 0 {
 		trackBytes = hdTrackSize
 	}
 	out := trackCollector{
