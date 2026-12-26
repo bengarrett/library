@@ -111,17 +111,112 @@ func (f *File) Open() (io.ReadCloser, error) {
 	if f.Size == 0 {
 		return io.NopCloser(bytes.NewReader(nil)), nil
 	}
-
-	data, err := f.fs.chain(f.startCluster, int64(f.Size))
+	err := f.fs.validateChain(f.startCluster, int64(f.Size))
 	if err != nil {
 		return nil, fmt.Errorf(format, "open "+f.Name, err)
 	}
 
-	if int64(len(data)) != int64(f.Size) {
-		return nil, fmt.Errorf(format, "open "+f.Name, ErrCorrupt)
+	return &chainReader{
+		fs:        f.fs,
+		cluster:   f.startCluster,
+		remaining: int64(f.Size),
+		buf:       make([]byte, f.fs.clusterSize),
+		pos:       int(f.fs.clusterSize),
+		eof:       false,
+		err:       nil,
+	}, nil
+}
+
+// validateChain walks FAT links without reading file data or allocating a seen map,
+// ensuring the chain covers size bytes and stays within valid cluster bounds.
+func (fs *fatFS) validateChain(cluster uint32, size int64) error {
+	need := (size + fs.clusterSize - 1) / fs.clusterSize
+	for i := range need {
+		if cluster < firstClust {
+			return ErrCorrupt
+		}
+		offset := fs.dataOffset + int64(cluster-firstClust)*fs.clusterSize
+		if offset < 0 || offset+fs.clusterSize > fs.size {
+			return ErrCorrupt
+		}
+		if i+1 == need {
+			return nil
+		}
+		next, eof, err := fs.next(cluster)
+		if err != nil {
+			return err
+		}
+		if eof {
+			return ErrCorrupt
+		}
+		cluster = next
+	}
+	return nil
+}
+
+type chainReader struct {
+	fs        *fatFS
+	cluster   uint32
+	remaining int64
+	buf       []byte
+	pos       int
+	eof       bool
+	err       error
+}
+
+func (c *chainReader) Read(p []byte) (int, error) {
+	if c.err != nil {
+		return 0, c.err
+	}
+	if c.remaining <= 0 {
+		return 0, io.EOF
+	}
+	if c.pos >= len(c.buf) {
+		err := c.loadCluster()
+		if err != nil {
+			c.err = err
+			return 0, err
+		}
 	}
 
-	return io.NopCloser(bytes.NewReader(data)), nil
+	avail := min(int64(len(c.buf)-c.pos), c.remaining)
+	n := copy(p, c.buf[c.pos:c.pos+int(avail)])
+	c.pos += n
+	c.remaining -= int64(n)
+	return n, nil
+}
+
+func (c *chainReader) Close() error {
+	return nil
+}
+
+func (c *chainReader) loadCluster() error {
+	if c.eof || c.cluster < firstClust {
+		return ErrCorrupt
+	}
+
+	offset := c.fs.dataOffset + int64(c.cluster-firstClust)*c.fs.clusterSize
+	if offset < 0 || offset+c.fs.clusterSize > c.fs.size {
+		return ErrCorrupt
+	}
+	_, err := c.fs.r.ReadAt(c.buf, offset)
+	if err != nil {
+		return fmt.Errorf("fat read cluster %d: %w", c.cluster, err)
+	}
+	c.pos = 0
+
+	if c.remaining <= c.fs.clusterSize {
+		c.eof = true
+		return nil
+	}
+
+	next, eof, err := c.fs.next(c.cluster)
+	if err != nil {
+		return err
+	}
+	c.eof = eof
+	c.cluster = next
+	return nil
 }
 
 // Reader provides read access to the files in a FAT disk image.
