@@ -139,6 +139,74 @@ func Read(r io.Reader) (*Image, error) {
 	return img, nil
 }
 
+// ReadBanners reads every embedded banner block from r without unpacking disk tracks.
+func ReadBanners(r io.Reader) ([]string, error) {
+	var (
+		banners []string
+		hdr     rawHeader
+		count   int
+	)
+	for {
+		done, err := readHeader(r, &hdr, count)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			break
+		}
+		h, err := validate(&hdr)
+		if err != nil {
+			return nil, err
+		}
+		count++
+
+		if h.track != trackBanner {
+			skipErr := skipBytes(r, int64(h.size))
+			if skipErr != nil {
+				return nil, skipErr
+			}
+			continue
+		}
+
+		raw := make([]byte, h.size)
+		_, err = io.ReadFull(r, raw)
+		if err != nil {
+			return nil, fmt.Errorf(format, "payload", err)
+		}
+		decoded, ok := chunk(raw, h.method)
+		if !ok {
+			return nil, ErrInvalid
+		}
+		if len(decoded) > 0 {
+			banners = append(banners, string(decoded))
+		}
+	}
+
+	if count == 0 {
+		return nil, ErrInvalid
+	}
+	return banners, nil
+}
+
+// skipBytes moves past n bytes in r, seeking when supported.
+func skipBytes(r io.Reader, n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	if s, ok := r.(io.Seeker); ok {
+		_, err := s.Seek(n, io.SeekCurrent)
+		if err != nil {
+			return fmt.Errorf(format, "seek", err)
+		}
+		return nil
+	}
+	_, err := io.CopyN(io.Discard, r, n)
+	if err != nil {
+		return fmt.Errorf(format, "skip", err)
+	}
+	return nil
+}
+
 // rawHeader is the fixed 26-byte buffer for a Warp v1.1 chunk header.
 type rawHeader [headerLen]byte
 

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"io"
 	"path/filepath"
 	"testing"
 
@@ -112,4 +114,55 @@ func TestUnsupportedMFM(t *testing.T) {
 
 	_, err := wrp.Read(bytes.NewReader(hdr[:]))
 	be.True(t, errors.Is(err, wrp.ErrUnsupported))
+}
+
+type nonSeeker struct {
+	r io.Reader
+}
+
+func (n nonSeeker) Read(p []byte) (int, error) {
+	count, err := n.r.Read(p)
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return count, io.EOF
+		}
+		return count, fmt.Errorf("read: %w", err)
+	}
+	return count, nil
+}
+
+func TestReadBanners(t *testing.T) {
+	t.Parallel()
+
+	t.Run("multiple interleaved", func(t *testing.T) {
+		t.Parallel()
+
+		var stream bytes.Buffer
+		stream.Write(buildWRPChunk(0xFFFF, 0, 0, []byte("first")))
+		stream.Write(buildWRPChunk(0, 0, 0, bytes.Repeat([]byte{'X'}, 11*512)))
+		stream.Write(buildWRPChunk(0xFFFF, 0, 0, []byte("second")))
+
+		got, err := wrp.ReadBanners(bytes.NewReader(stream.Bytes()))
+		be.Err(t, err, nil)
+		be.Equal(t, got, []string{"first", "second"})
+	})
+
+	t.Run("skip on non-seeker", func(t *testing.T) {
+		t.Parallel()
+
+		var stream bytes.Buffer
+		stream.Write(buildWRPChunk(0, 0, 0, bytes.Repeat([]byte{'X'}, 11*512)))
+		stream.Write(buildWRPChunk(0xFFFF, 0, 0, []byte("after")))
+
+		got, err := wrp.ReadBanners(nonSeeker{r: bytes.NewReader(stream.Bytes())})
+		be.Err(t, err, nil)
+		be.Equal(t, got, []string{"after"})
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := wrp.ReadBanners(bytes.NewReader([]byte("not a warp file")))
+		be.True(t, errors.Is(err, wrp.ErrInvalid))
+	})
 }
