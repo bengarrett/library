@@ -165,6 +165,7 @@ func TestLevel3Comment(t *testing.T) {
 	hdr[0] = 4 // level 3 word size
 	copy(hdr[2:7], "-lh0-")
 	hdr[20] = 3
+	hdr[23] = byte(lha.UNIX)
 	binary.LittleEndian.PutUint32(hdr[24:28], total)
 	binary.LittleEndian.PutUint32(hdr[28:32], nameLen)
 
@@ -177,7 +178,98 @@ func TestLevel3Comment(t *testing.T) {
 	r, err := lha.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	be.Err(t, err, nil)
 	be.Equal(t, r.Comment, "hello lha3")
+	be.Equal(t, r.HostOS, lha.UNIX)
 	be.Equal(t, r.File[0].Level, byte(3))
+	be.Equal(t, r.File[0].HostOS, lha.UNIX)
 	be.Equal(t, r.File[0].Name, "b.txt")
 	be.Equal(t, r.File[0].Comment, "hello lha3")
+}
+
+func TestHostOS(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		os   lha.HostOS
+		want string
+	}{
+		{lha.Generic, ""},
+		{lha.HostOS(' '), ""},
+		{lha.DOS, "MS-DOS"},
+		{lha.OS2, "OS/2"},
+		{lha.OS9, "OS-9"},
+		{lha.OS68K, "OS/68K"},
+		{lha.OS386, "OS/386"},
+		{lha.Human68k, "Human68k"},
+		{lha.UNIX, "UNIX"},
+		{lha.CPM, "CP/M"},
+		{lha.FLEX, "FLEX"},
+		{lha.Mac, "Mac"},
+		{lha.Runser, "Runser"},
+		{lha.TownsOS, "TownsOS"},
+		{lha.XOSK, "XOSK"},
+		{lha.Amiga, "Amiga"},
+		{lha.Win95, "Windows 95"},
+		{lha.WinNT, "Windows NT"},
+		{lha.Atari, "Atari"},
+		{lha.Java, "Java"},
+		{lha.HostOS('?'), "unknown(63)"},
+	}
+	for _, tc := range cases {
+		be.Equal(t, tc.os.String(), tc.want)
+	}
+}
+
+func TestHostOSHeaders(t *testing.T) {
+	t.Parallel()
+
+	// Level 1 header carrying Amiga OS ID ('A').
+	const (
+		name    = "a.txt"
+		baseLen = 22 + len(name) + 5 // fixed prefix + name + CRC(2) + OS(1) + extSize(2)
+	)
+	var buf bytes.Buffer
+	buf.WriteByte(byte(baseLen - 2)) // header length excluding trailing 2 bytes
+	buf.WriteByte(0)                 // header checksum (not validated on level 1)
+	buf.WriteString("-lh0-")
+	var zeros [12]byte // sizes (8) + DOS time/date (4)
+	buf.Write(zeros[:])
+	buf.WriteByte(0x20) // reserved/attribute
+	buf.WriteByte(1)    // level 1
+	buf.WriteByte(byte(len(name)))
+	buf.WriteString(name)
+	buf.Write([]byte{0, 0})        // CRC-16
+	buf.WriteByte(byte(lha.Amiga)) // OS ID
+	buf.Write([]byte{0, 0})        // extSize = 0
+	buf.WriteByte(0)               // EOF marker
+
+	r, err := lha.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	be.Err(t, err, nil)
+	be.Equal(t, r.HostOS, lha.Amiga)
+	be.Equal(t, r.File[0].Level, byte(1))
+	be.Equal(t, r.File[0].HostOS, lha.Amiga)
+
+	// Level 2 header carrying MS-DOS OS ID ('M').
+	const (
+		nameLen = 8
+		hdrLen  = 26
+		total   = hdrLen + nameLen
+	)
+	var hdr [hdrLen]byte
+	binary.LittleEndian.PutUint16(hdr[0:2], total)
+	copy(hdr[2:7], "-lh0-")
+	hdr[20] = 2
+	hdr[23] = byte(lha.DOS)
+	binary.LittleEndian.PutUint16(hdr[24:26], nameLen)
+	var nameExt [nameLen]byte
+	nameExt[0] = 0x01
+	copy(nameExt[1:], "a.txt")
+	var b2 bytes.Buffer
+	b2.Write(hdr[:])
+	b2.Write(nameExt[:])
+	b2.WriteByte(0)
+
+	r2, err := lha.NewReader(bytes.NewReader(b2.Bytes()), int64(b2.Len()))
+	be.Err(t, err, nil)
+	be.Equal(t, r2.HostOS, lha.DOS)
+	be.Equal(t, r2.File[0].HostOS, lha.DOS)
 }

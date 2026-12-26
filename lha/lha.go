@@ -63,6 +63,62 @@ var (
 // Method identifies an LHA or LArc compression method.
 type Method string
 
+// HostOS identifies the operating system that created an LHA archive entry.
+type HostOS byte
+
+const (
+	Generic  HostOS = 0   // generic or unspecified (including level 0 headers)
+	DOS      HostOS = 'M' // MS-DOS
+	OS2      HostOS = '2' // OS/2
+	OS9      HostOS = '9' // OS-9
+	OS68K    HostOS = 'K' // OS/68K
+	OS386    HostOS = '3' // OS/386
+	Human68k HostOS = 'H' // Human68k
+	UNIX     HostOS = 'U' // UNIX
+	CPM      HostOS = 'C' // CP/M
+	FLEX     HostOS = 'F' // FLEX
+	Mac      HostOS = 'm' // Macintosh
+	Runser   HostOS = 'R' // Runser
+	TownsOS  HostOS = 'T' // TownsOS
+	XOSK     HostOS = 'X' // XOSK
+	Amiga    HostOS = 'A' // Amiga
+	Win95    HostOS = 'w' // Windows 95/98
+	WinNT    HostOS = 'W' // Windows NT
+	Atari    HostOS = 'a' // Atari
+	Java     HostOS = 'J' // Java
+)
+
+// String returns the name of the host operating system, or an empty string for Generic.
+func (o HostOS) String() string {
+	if o == Generic || o == ' ' {
+		return ""
+	}
+	names := map[HostOS]string{
+		DOS:      "MS-DOS",
+		OS2:      "OS/2",
+		OS9:      "OS-9",
+		OS68K:    "OS/68K",
+		OS386:    "OS/386",
+		Human68k: "Human68k",
+		UNIX:     "UNIX",
+		CPM:      "CP/M",
+		FLEX:     "FLEX",
+		Mac:      "Mac",
+		Runser:   "Runser",
+		TownsOS:  "TownsOS",
+		XOSK:     "XOSK",
+		Amiga:    "Amiga",
+		Win95:    "Windows 95",
+		WinNT:    "Windows NT",
+		Atari:    "Atari",
+		Java:     "Java",
+	}
+	if name, ok := names[o]; ok {
+		return name
+	}
+	return fmt.Sprintf("unknown(%d)", o)
+}
+
 const (
 	LH0 Method = "-lh0-" // Uncompressed and stored
 	LH1 Method = "-lh1-" // LHarc 1.x adaptive Huffman + LZSS, 4KB window
@@ -90,6 +146,7 @@ type Header struct {
 	Modified       time.Time // last modification timestamp
 	CRC            uint16    // CRC-16 checksum of the uncompressed data
 	Level          byte      // header format level, 0, 1, 2, or 3
+	HostOS         HostOS    // host OS ID byte (level 1-3 headers; Generic for level 0)
 	IsDir          bool      // true if the entry is a directory
 	Comment        string    // comment text from extended header, if present
 }
@@ -125,12 +182,14 @@ func (f *File) Open() (io.ReadCloser, error) {
 type Reader struct {
 	File    []*File
 	Comment string // first comment found in the archive, if any
+	HostOS  HostOS // first non-Generic host OS ID found in the archive, if any
 }
 
 // NewReader returns a new Reader reading from r, which must have the given size.
 func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	var files []*File
 	var comment string
+	var hostOS HostOS
 	var offset int64
 
 	for offset < size {
@@ -144,6 +203,9 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		if comment == "" && file.Comment != "" {
 			comment = file.Comment
 		}
+		if hostOS == Generic && file.HostOS != Generic {
+			hostOS = file.HostOS
+		}
 		files = append(files, file)
 		offset = nextOffset
 	}
@@ -152,7 +214,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		return nil, ErrFormat
 	}
 
-	return &Reader{File: files, Comment: comment}, nil
+	return &Reader{File: files, Comment: comment, HostOS: hostOS}, nil
 }
 
 // ReadComment reads the first archive comment from r without decompressing any files.
