@@ -153,6 +153,53 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	return &Reader{Files: files}, nil
 }
 
+// ReadComment reads the archive comment from a ZOO 2.0+ header in r without scanning file entries.
+func ReadComment(r io.ReadSeeker) (string, error) {
+	var header [headerLen]byte
+	_, err := io.ReadFull(r, header[:])
+	if err != nil {
+		return "", ErrFormat
+	}
+	if binary.LittleEndian.Uint32(header[20:24]) != magic {
+		return "", ErrFormat
+	}
+	zooStart := binary.LittleEndian.Uint32(header[24:28])
+	zooMinus := binary.LittleEndian.Uint32(header[28:32])
+	if zooStart < headerLen || zooStart+zooMinus != 0 {
+		return "", ErrFormat
+	}
+
+	const (
+		extHeaderLen = 42 // full ZOO 2.0+ header length
+		extTailLen   = 8  // bytes 34..41: type, comment offset, comment length, version data
+	)
+	if zooStart < extHeaderLen {
+		return "", nil
+	}
+
+	var ext [extTailLen]byte
+	_, err = io.ReadFull(r, ext[:])
+	if err != nil {
+		return "", ErrFormat
+	}
+	cmtPos := binary.LittleEndian.Uint32(ext[1:5])
+	cmtLen := binary.LittleEndian.Uint16(ext[5:7])
+	if cmtPos == 0 || cmtLen == 0 {
+		return "", nil
+	}
+
+	_, err = r.Seek(int64(cmtPos), io.SeekStart)
+	if err != nil {
+		return "", fmt.Errorf(format, "seek comment", err)
+	}
+	buf := make([]byte, cmtLen)
+	_, err = io.ReadFull(r, buf)
+	if err != nil {
+		return "", ErrFormat
+	}
+	return string(buf), nil
+}
+
 // dirEntry reads a ZOO directory entry at offset and returns the parsed file,
 // the offset of the next entry, and any error. A nil file with a non-zero next
 // offset indicates a deleted entry, and a next offset of 0 marks the end of the directory.

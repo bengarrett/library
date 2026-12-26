@@ -2,6 +2,8 @@ package zoo_test
 
 import (
 	"bytes"
+	"encoding/binary"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -99,4 +101,44 @@ func TestCRC16(t *testing.T) {
 
 	be.Equal(t, zoo.CRC16(nil), uint16(0))
 	be.Equal(t, zoo.CRC16([]byte("123456789")), uint16(0xBB3D))
+}
+
+func TestReadComment(t *testing.T) {
+	t.Parallel()
+
+	const (
+		magic   = 0xFDC4A7DC
+		extLen  = 42
+		cmtText = "hello zoo"
+	)
+
+	// ZOO 2.0+ archive with comment right after the 42-byte header.
+	var v2 [extLen]byte
+	binary.LittleEndian.PutUint32(v2[20:24], magic)
+	binary.LittleEndian.PutUint32(v2[24:28], extLen)
+	binary.LittleEndian.PutUint32(v2[28:32], uint32(-extLen&0xFFFFFFFF))
+	binary.LittleEndian.PutUint32(v2[35:39], extLen)
+	binary.LittleEndian.PutUint16(v2[39:41], uint16(len(cmtText)))
+
+	var buf bytes.Buffer
+	buf.Write(v2[:])
+	buf.WriteString(cmtText)
+
+	got, err := zoo.ReadComment(bytes.NewReader(buf.Bytes()))
+	be.Err(t, err, nil)
+	be.Equal(t, got, cmtText)
+
+	// ZOO 1.x header (zooStart < 42) has no comment.
+	const baseLen = 34
+	var v1 [baseLen]byte
+	binary.LittleEndian.PutUint32(v1[20:24], magic)
+	binary.LittleEndian.PutUint32(v1[24:28], baseLen)
+	binary.LittleEndian.PutUint32(v1[28:32], uint32(-baseLen&0xFFFFFFFF))
+
+	got, err = zoo.ReadComment(bytes.NewReader(v1[:]))
+	be.Err(t, err, nil)
+	be.Equal(t, got, "")
+
+	_, err = zoo.ReadComment(bytes.NewReader([]byte("not zoo")))
+	be.True(t, errors.Is(err, zoo.ErrFormat))
 }
