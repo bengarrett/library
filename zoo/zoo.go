@@ -57,13 +57,15 @@ const (
 )
 
 const (
-	magic     = 0xFDC4A7DC // archive and directory entry magic tag
-	headerLen = 34         // base archive header length in bytes
-	dirLen    = 51         // base directory entry length in bytes
-	dirType2  = 2          // type 2 directory entry marker
-	dir2Len   = 56         // type 2 directory entry length in bytes
-	nameOff   = 38         // short filename offset within a directory entry
-	nameLen   = 13         // short filename field length in bytes
+	magic        = 0xFDC4A7DC // archive and directory entry magic tag
+	headerLen    = 34         // base archive header length in bytes
+	extHeaderLen = 42         // full ZOO 2.0+ header length in bytes
+	extTailLen   = 8          // bytes 34..41: type, comment offset, comment length, version data
+	dirLen       = 51         // base directory entry length in bytes
+	dirType2     = 2          // type 2 directory entry marker
+	dir2Len      = 56         // type 2 directory entry length in bytes
+	nameOff      = 38         // short filename offset within a directory entry
+	nameLen      = 13         // short filename field length in bytes
 
 	format = "zoo %s: %w"
 )
@@ -76,6 +78,7 @@ type Header struct {
 	Size           uint32    // Size of the uncompressed data in bytes
 	Modified       time.Time // Last modification time
 	CRC            uint16    // CRC-16 checksum of the uncompressed data
+	Comment        string    // Per-file comment, if present
 }
 
 // File represents a file entry within a ZOO archive.
@@ -103,7 +106,8 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the entries of a ZOO archive.
 type Reader struct {
-	Files []*File // Non-deleted file entries in the archive
+	Files   []*File // Non-deleted file entries in the archive
+	Comment string  // Archive comment from ZOO 2.0+ headers, if present
 }
 
 // NewReader returns a new Reader reading from r, which must have the given size.
@@ -125,6 +129,11 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	zooMinus := binary.LittleEndian.Uint32(header[28:32])
 	if zooStart < headerLen || zooStart+zooMinus != 0 || int64(zooStart) > size {
 		return nil, ErrFormat
+	}
+
+	comment, err := readArchiveComment(r, int64(zooStart), size)
+	if err != nil {
+		return nil, err
 	}
 
 	var files []*File
@@ -150,7 +159,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		return nil, ErrFormat
 	}
 
-	return &Reader{Files: files}, nil
+	return &Reader{Files: files, Comment: comment}, nil
 }
 
 // ReadComment reads the archive comment from a ZOO 2.0+ header in r without scanning file entries.
@@ -169,10 +178,6 @@ func ReadComment(r io.ReadSeeker) (string, error) {
 		return "", ErrFormat
 	}
 
-	const (
-		extHeaderLen = 42 // full ZOO 2.0+ header length
-		extTailLen   = 8  // bytes 34..41: type, comment offset, comment length, version data
-	)
 	if zooStart < extHeaderLen {
 		return "", nil
 	}
@@ -247,20 +252,56 @@ func dirEntry(r io.ReaderAt, offset, size int64) (*File, int64, error) {
 		return nil, 0, fmt.Errorf("zoo entry %s exceeds archive bounds: %w", name, ErrFormat)
 	}
 
-	dosDate := binary.LittleEndian.Uint16(raw[14:16])
-	dosTime := binary.LittleEndian.Uint16(raw[16:18])
-	crc := binary.LittleEndian.Uint16(raw[18:20])
+	pos := int64(binary.LittleEndian.Uint32(raw[32:36]))
+	comment, err := readSpan(r, pos, int64(binary.LittleEndian.Uint16(raw[36:38])), size)
+	if err != nil {
+		return nil, 0, err
+	}
 
 	return &File{
 		Name:           name,
 		Compression:    Method(raw[5]),
 		CompressedSize: compSize,
 		Size:           origSize,
-		Modified:       dostime.Local(dosDate, dosTime),
-		CRC:            crc,
+		Modified:       dostime.Local(binary.LittleEndian.Uint16(raw[14:16]), binary.LittleEndian.Uint16(raw[16:18])),
+		CRC:            binary.LittleEndian.Uint16(raw[18:20]),
+		Comment:        comment,
 		offset:         dataOff,
 		r:              r,
 	}, next, nil
+}
+
+// readArchiveComment reads the optional archive comment from a ZOO 2.0+ header extension.
+func readArchiveComment(r io.ReaderAt, zooStart, size int64) (string, error) {
+	if zooStart < extHeaderLen {
+		return "", nil
+	}
+	var ext [extTailLen]byte
+	_, err := r.ReadAt(ext[:], headerLen)
+	if err != nil {
+		return "", fmt.Errorf(format, "read header extension", err)
+	}
+	return readSpan(r,
+		int64(binary.LittleEndian.Uint32(ext[1:5])),
+		int64(binary.LittleEndian.Uint16(ext[5:7])),
+		size,
+	)
+}
+
+// readSpan reads a comment slice at pos of the given length when both are non-zero.
+func readSpan(r io.ReaderAt, pos, length, size int64) (string, error) {
+	if pos == 0 || length == 0 {
+		return "", nil
+	}
+	if pos < 0 || pos+length > size {
+		return "", ErrFormat
+	}
+	buf := make([]byte, length)
+	_, err := r.ReadAt(buf, pos)
+	if err != nil {
+		return "", fmt.Errorf(format, "read comment", err)
+	}
+	return string(buf), nil
 }
 
 // longname reads the optional long filename and directory name from a

@@ -91,3 +91,12 @@ func OpenReader(name string) (*ReadCloser, error) {
 	RegisterReader(&rc.Reader)
 	return rc, nil
 }
+
+// ReadComment scans r for PAK archive comments without decompressing files.
+func ReadComment(r io.ReadSeeker) (string, error) {
+	comment, err := arc.ReadComment(r)
+	if err != nil {
+		return "", fmt.Errorf(format, "read comment", err)
+	}
+	return comment, nil
+}

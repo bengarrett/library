@@ -2,6 +2,7 @@ package pak_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"os"
 	"path/filepath"
@@ -86,4 +87,32 @@ func TestRegister(t *testing.T) {
 	_ = rc.Close()
 	be.Err(t, err, nil)
 	be.Equal(t, int64(len(got)), int64(r.Files[0].Size))
+}
+
+func TestReadComment(t *testing.T) {
+	t.Parallel()
+
+	const (
+		marker    = 0x1A
+		info      = 20
+		cmtSub    = 0
+		cmtText   = "hello pak"
+		cmtRecLen = 1 + len(cmtText) + 1
+	)
+	var buf bytes.Buffer
+	buf.Write([]byte{marker, info})
+	var l [2]byte
+	binary.LittleEndian.PutUint16(l[:], uint16(cmtRecLen))
+	buf.Write(l[:])
+	buf.WriteByte(cmtSub)
+	buf.WriteString(cmtText)
+	buf.WriteByte(0)
+	buf.Write([]byte{marker, 0})
+
+	got, err := pak.ReadComment(bytes.NewReader(buf.Bytes()))
+	be.Err(t, err, nil)
+	be.Equal(t, got, cmtText)
+
+	_, err = pak.ReadComment(bytes.NewReader([]byte("not a pak")))
+	be.Err(t, err, arc.ErrFormat)
 }

@@ -142,3 +142,56 @@ func TestReadComment(t *testing.T) {
 	_, err = zoo.ReadComment(bytes.NewReader([]byte("not zoo")))
 	be.True(t, errors.Is(err, zoo.ErrFormat))
 }
+
+func TestReaderComments(t *testing.T) {
+	t.Parallel()
+
+	const (
+		magic     = 0xFDC4A7DC
+		extLen    = 42
+		dirLen    = 51
+		archCmt   = "archive note"
+		fileCmt   = "file note"
+		payload   = "hi"
+		dirOff    = extLen + len(archCmt)
+		dataOff   = dirOff + dirLen
+		cmtOff    = dataOff + len(payload)
+		eofDirOff = cmtOff + len(fileCmt)
+	)
+
+	var buf bytes.Buffer
+
+	var hdr [extLen]byte
+	binary.LittleEndian.PutUint32(hdr[20:24], magic)
+	binary.LittleEndian.PutUint32(hdr[24:28], uint32(dirOff))
+	binary.LittleEndian.PutUint32(hdr[28:32], uint32(-dirOff&0xFFFFFFFF))
+	binary.LittleEndian.PutUint32(hdr[35:39], extLen)
+	binary.LittleEndian.PutUint16(hdr[39:41], uint16(len(archCmt)))
+	buf.Write(hdr[:])
+	buf.WriteString(archCmt)
+
+	var entry [dirLen]byte
+	binary.LittleEndian.PutUint32(entry[0:4], magic)
+	binary.LittleEndian.PutUint32(entry[6:10], uint32(eofDirOff))
+	binary.LittleEndian.PutUint32(entry[10:14], uint32(dataOff))
+	binary.LittleEndian.PutUint16(entry[18:20], zoo.CRC16([]byte(payload)))
+	binary.LittleEndian.PutUint32(entry[20:24], uint32(len(payload)))
+	binary.LittleEndian.PutUint32(entry[24:28], uint32(len(payload)))
+	binary.LittleEndian.PutUint32(entry[32:36], uint32(cmtOff))
+	binary.LittleEndian.PutUint16(entry[36:38], uint16(len(fileCmt)))
+	copy(entry[38:51], "A.TXT")
+	buf.Write(entry[:])
+	buf.WriteString(payload)
+	buf.WriteString(fileCmt)
+
+	var eof [dirLen]byte
+	binary.LittleEndian.PutUint32(eof[0:4], magic)
+	buf.Write(eof[:])
+
+	r, err := zoo.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	be.Err(t, err, nil)
+	be.Equal(t, r.Comment, archCmt)
+	be.Equal(t, len(r.Files), 1)
+	be.Equal(t, r.Files[0].Name, "A.TXT")
+	be.Equal(t, r.Files[0].Comment, fileCmt)
+}

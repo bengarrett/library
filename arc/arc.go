@@ -67,6 +67,7 @@ const (
 	special = 0x1A // special archive marker
 
 	infoMethod  = 20 // ARC 6+ and PAK info record method
+	infoLenSize = 2  // byte width of an info record length field
 	commentType = 0  // info record subtype holding archive comments
 	maxMethod   = 11 // highest standard file entry method
 
@@ -127,7 +128,8 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the entries of an ARC archive.
 type Reader struct {
-	Files []*File
+	Files   []*File
+	Comment string // archive comment from method 20 info records, if present
 
 	decompressors map[Method]Decompressor
 }
@@ -135,6 +137,7 @@ type Reader struct {
 // NewReader returns a new Reader reading from r, which must have the given size.
 func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	var files []*File
+	var comments []string
 	offset := int64(0)
 
 	for offset < size {
@@ -145,9 +148,19 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		if done {
 			break
 		}
-		// Skip ARC 7.x informational records (methods 20-29).
-		const infoMethodMin = 20
-		if file.Method < infoMethodMin {
+		if file.Method == infoMethod {
+			comment, infoErr := readInfo(io.NewSectionReader(r, offset+infoLenSize, next-offset-infoLenSize))
+			if infoErr != nil {
+				return nil, infoErr
+			}
+			if comment != "" {
+				comments = append(comments, comment)
+			}
+			offset = next
+			continue
+		}
+		// Skip other ARC 7.x informational records (methods 21-29).
+		if file.Method < infoMethod {
 			files = append(files, file)
 		}
 		offset = next
@@ -159,6 +172,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 
 	rd := &Reader{
 		Files:         files,
+		Comment:       strings.Join(comments, "\n"),
 		decompressors: nil,
 	}
 	for _, f := range files {
@@ -294,6 +308,10 @@ func read(r io.ReaderAt, offset, size int64, hasFiles bool) (
 		// clean end of archive marker
 		return nil, offset, true, nil
 	}
+	if method[0] == infoMethod {
+		info, nextOffset, infoErr := readInfoHeader(r, offset, size)
+		return info, nextOffset, false, infoErr
+	}
 
 	length := headerLen
 	if Method(method[0]) == OldStored {
@@ -319,6 +337,32 @@ func read(r io.ReaderAt, offset, size int64, hasFiles bool) (
 		return nil, offset, false, fmt.Errorf("entry %s exceeds archive bounds: %w", h.Name, ErrFormat)
 	}
 	return file, nextOffset, false, nil
+}
+
+// readInfoHeader reads the length prefix of a method 20 info record at offset.
+func readInfoHeader(r io.ReaderAt, offset, size int64) (*File, int64, error) {
+	var lenBuf [infoLenSize]byte
+	_, err := r.ReadAt(lenBuf[:], offset)
+	if err != nil {
+		return nil, offset, fmt.Errorf(format, "read info length", err)
+	}
+	recLen := int64(binary.LittleEndian.Uint16(lenBuf[:]))
+	nextOffset := offset + infoLenSize + recLen
+	if recLen == 0 || nextOffset > size {
+		return nil, offset, ErrFormat
+	}
+	file := &File{
+		Name:           "",
+		Method:         infoMethod,
+		CompressedSize: 0,
+		Size:           0,
+		Modified:       time.Time{},
+		CRC:            0,
+		offset:         offset + infoLenSize,
+		r:              r,
+		owner:          nil,
+	}
+	return file, nextOffset, nil
 }
 
 // header decodes a raw ARC entry header for the given method.

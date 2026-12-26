@@ -284,6 +284,12 @@ func TestReadComment(t *testing.T) {
 	be.Err(t, err, nil)
 	be.Equal(t, got, cmtText)
 
+	r, err := arc.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	be.Err(t, err, nil)
+	be.Equal(t, r.Comment, cmtText)
+	be.Equal(t, len(r.Files), 1)
+	be.Equal(t, r.Files[0].Name, "A.TXT")
+
 	_, err = arc.ReadComment(bytes.NewReader([]byte("not arc")))
 	be.True(t, errors.Is(err, arc.ErrFormat))
 }
