@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"github.com/bengarrett/library/dostime"
@@ -133,9 +134,24 @@ func (w *walker) add(entry []byte, prefix, name string, depth int) error {
 		return nil
 	}
 
+	const (
+		maxTenths  = 200
+		tenthToDur = 10 * time.Millisecond
+	)
+	created := dostime.UTC(
+		binary.LittleEndian.Uint16(entry[16:18]),
+		binary.LittleEndian.Uint16(entry[14:16]),
+	)
+	if !created.IsZero() && entry[13] < maxTenths {
+		created = created.Add(time.Duration(entry[13]) * tenthToDur)
+	}
+	accessed := dostime.UTC(binary.LittleEndian.Uint16(entry[18:20]), 0)
+
 	w.files = append(w.files, &File{
-		Name: name,
-		Size: binary.LittleEndian.Uint32(entry[28:32]),
+		Name:     name,
+		Size:     binary.LittleEndian.Uint32(entry[28:32]),
+		Created:  created,
+		Accessed: accessed,
 		Modified: dostime.UTC(
 			binary.LittleEndian.Uint16(entry[24:26]),
 			binary.LittleEndian.Uint16(entry[22:24])),

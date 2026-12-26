@@ -69,6 +69,8 @@ const (
 	fat32Size = 4          // bytes per FAT32 table entry
 
 	// Common boot sector field offsets.
+	oemOff      = 3  // OEM name string offset
+	oemLen      = 8  // OEM name length in bytes
 	bytesPerSec = 11 // bytes per sector, 16-bit
 	secPerClust = 13 // sectors per cluster, 8-bit
 	reservedSec = 14 // reserved sectors, 16-bit
@@ -94,6 +96,8 @@ const (
 type Header struct {
 	Name      string    // file path inside the image
 	Size      uint32    // file size in bytes
+	Created   time.Time // creation timestamp (VFAT/Win95+), zero if unset
+	Accessed  time.Time // last access date (VFAT/Win95+), zero if unset
 	Modified  time.Time // last modification time
 	Attribute byte      // DOS file attribute flags
 }
@@ -223,6 +227,7 @@ func (c *chainReader) loadCluster() error {
 type Reader struct {
 	File   []*File // files discovered in the image
 	Volume string  // volume label from the boot sector
+	OEM    string  // OEM identifier from the boot sector (e.g. "MSDOS5.0")
 	Type   Type    // FAT12, FAT16, or FAT32
 }
 
@@ -291,6 +296,7 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	return &Reader{
 		File:   w.files,
 		Volume: fs.volumeID,
+		OEM:    fs.oem,
 		Type:   fs.fatType,
 	}, nil
 }
@@ -306,6 +312,7 @@ type fatFS struct {
 	rootCluster uint32      // first cluster of FAT32 root directory
 	dataOffset  int64       // byte offset of cluster 2
 	volumeID    string      // volume label from boot sector
+	oem         string      // OEM identifier from boot sector
 }
 
 type bootSector struct {
@@ -326,17 +333,8 @@ func (b bootSector) valid() bool {
 		b.totalSecs > 0 && b.fatSectors > 0
 }
 
-// read parses the FAT boot sector and loads the file allocation table.
-func read(r io.ReaderAt, size int64) (*fatFS, error) {
-	if size < bootSize {
-		return nil, ErrFormat
-	}
-	var bpb [bootSize]byte
-	_, err := r.ReadAt(bpb[:], 0)
-	if err != nil {
-		return nil, fmt.Errorf(format, "read boot sector", err)
-	}
-
+// parseBootSector reads geometry fields from a 512-byte FAT boot sector.
+func parseBootSector(bpb [bootSize]byte) bootSector {
 	bs := bootSector{
 		sectorSize:  int64(binary.LittleEndian.Uint16(bpb[bytesPerSec : bytesPerSec+2])),
 		perCluster:  int64(bpb[secPerClust]),
@@ -352,6 +350,21 @@ func read(r io.ReaderAt, size int64) (*fatFS, error) {
 	if bs.fatSectors == 0 {
 		bs.fatSectors = int64(binary.LittleEndian.Uint32(bpb[fatSize32 : fatSize32+4]))
 	}
+	return bs
+}
+
+// read parses the FAT boot sector and loads the file allocation table.
+func read(r io.ReaderAt, size int64) (*fatFS, error) {
+	if size < bootSize {
+		return nil, ErrFormat
+	}
+	var bpb [bootSize]byte
+	_, err := r.ReadAt(bpb[:], 0)
+	if err != nil {
+		return nil, fmt.Errorf(format, "read boot sector", err)
+	}
+
+	bs := parseBootSector(bpb)
 	if !bs.valid() {
 		return nil, ErrFormat
 	}
@@ -363,7 +376,7 @@ func read(r io.ReaderAt, size int64) (*fatFS, error) {
 	}
 
 	fatType := classify((bs.totalSecs - dataStart) / bs.perCluster)
-	label, rootCluster := extended(bpb[:], fatType)
+	label, oem, rootCluster := extended(bpb[:], fatType)
 
 	tableOff := bs.reserved * bs.sectorSize
 	tableLen := bs.fatSectors * bs.sectorSize
@@ -387,6 +400,7 @@ func read(r io.ReaderAt, size int64) (*fatFS, error) {
 		rootCluster: rootCluster,
 		dataOffset:  dataStart * bs.sectorSize,
 		volumeID:    label,
+		oem:         oem,
 	}, nil
 }
 
@@ -401,13 +415,14 @@ func classify(clusters int64) Type {
 	return FAT32
 }
 
-// extended extracts the volume label and FAT32 root directory cluster.
-func extended(sector []byte, t Type) (string, uint32) {
+// extended extracts the volume label, OEM name, and FAT32 root directory cluster.
+func extended(sector []byte, t Type) (string, string, uint32) {
+	oem := strings.Trim(string(sector[oemOff:oemOff+oemLen]), " \x00")
 	if t == FAT32 {
 		rootCluster := binary.LittleEndian.Uint32(sector[rootClust:rootClust+4]) & fat32Mask
-		return strings.Trim(string(sector[label32:label32+labelLen]), " \x00"), rootCluster
+		return strings.Trim(string(sector[label32:label32+labelLen]), " \x00"), oem, rootCluster
 	}
-	return strings.Trim(string(sector[label16:label16+labelLen]), " \x00"), 0
+	return strings.Trim(string(sector[label16:label16+labelLen]), " \x00"), oem, 0
 }
 
 // next looks up the cluster and reports whether it ends the chain.

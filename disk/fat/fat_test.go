@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bengarrett/library/disk/fat"
 	"github.com/nalgeon/be"
@@ -29,6 +30,7 @@ func buildFAT12Image() []byte {
 	// sector 0: boot sector, sector 1: FAT, sector 2: root dir (16 entries), sectors 3..31: data.
 	img := make([]byte, 32*512)
 	bpb := img[0:512]
+	copy(bpb[3:11], "MSDOS5.0")
 	binary.LittleEndian.PutUint16(bpb[11:13], 512) // bytes per sector
 	bpb[13] = 1                                    // sectors per cluster
 	binary.LittleEndian.PutUint16(bpb[14:16], 1)   // reserved sectors
@@ -52,6 +54,10 @@ func buildFAT12Image() []byte {
 	// Entry 0: HELLO.TXT (600 bytes, cluster 2).
 	copy(root[0:11], "HELLO   TXT")
 	root[11] = 0x20
+	root[13] = 150                                               // 1.5s creation tenths
+	binary.LittleEndian.PutUint16(root[14:16], (10<<11)|5<<5)    // 10:05:00
+	binary.LittleEndian.PutUint16(root[16:18], (15<<9)|(3<<5)|4) // 1995-03-04
+	binary.LittleEndian.PutUint16(root[18:20], (16<<9)|(6<<5)|7) // 1996-06-07
 	binary.LittleEndian.PutUint16(root[24:26], (46<<9)|(12<<5)|15)
 	binary.LittleEndian.PutUint16(root[26:28], 2)
 	binary.LittleEndian.PutUint32(root[28:32], 600)
@@ -87,9 +93,12 @@ func TestReadFAT12(t *testing.T) {
 	be.Err(t, err, nil)
 	be.Equal(t, r.Type, fat.FAT12)
 	be.Equal(t, r.Volume, "TESTFLOPPY")
+	be.Equal(t, r.OEM, "MSDOS5.0")
 	be.Equal(t, len(r.File), 2)
 
 	be.Equal(t, r.File[0].Name, "HELLO.TXT")
+	be.Equal(t, r.File[0].Created, time.Date(1995, time.March, 4, 10, 5, 1, 500_000_000, time.UTC))
+	be.Equal(t, r.File[0].Accessed, time.Date(1996, time.June, 7, 0, 0, 0, 0, time.UTC))
 	rc, err := r.File[0].Open()
 	be.Err(t, err, nil)
 	got, err := io.ReadAll(rc)
