@@ -255,3 +255,35 @@ func TestCRC16(t *testing.T) {
 	be.Equal(t, arc.CRC16(nil), uint16(0))
 	be.Equal(t, arc.CRC16([]byte("123456789")), uint16(0xBB3D))
 }
+
+func TestReadComment(t *testing.T) {
+	t.Parallel()
+
+	const (
+		marker    = 0x1A
+		info      = 20
+		cmtSub    = 0
+		cmtText   = "hello arc"
+		cmtRecLen = 1 + len(cmtText) + 1 // subtype + text + NUL
+	)
+	var buf bytes.Buffer
+	// Stored entry before the comment record.
+	entry := buildStoredARC("A.TXT", 2, []byte("hi"), arc.CRC16([]byte("hi")))
+	buf.Write(entry[:len(entry)-2]) // trim EOF marker
+	// Method 20 info record with subtype 0 comment.
+	buf.Write([]byte{marker, info})
+	var l [2]byte
+	binary.LittleEndian.PutUint16(l[:], uint16(cmtRecLen))
+	buf.Write(l[:])
+	buf.WriteByte(cmtSub)
+	buf.WriteString(cmtText)
+	buf.WriteByte(0)
+	buf.Write([]byte{marker, 0})
+
+	got, err := arc.ReadComment(bytes.NewReader(buf.Bytes()))
+	be.Err(t, err, nil)
+	be.Equal(t, got, cmtText)
+
+	_, err = arc.ReadComment(bytes.NewReader([]byte("not arc")))
+	be.True(t, errors.Is(err, arc.ErrFormat))
+}

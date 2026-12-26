@@ -66,6 +66,10 @@ const (
 const (
 	special = 0x1A // special archive marker
 
+	infoMethod  = 20 // ARC 6+ and PAK info record method
+	commentType = 0  // info record subtype holding archive comments
+	maxMethod   = 11 // highest standard file entry method
+
 	headerLen   = 27 // standard header byte length
 	headerXLen  = 23 // old-format header byte length
 	filenameLen = 13 // fixed filename field width
@@ -173,6 +177,89 @@ func (r *Reader) RegisterDecompressor(method Method, fn Decompressor) {
 	for _, f := range r.Files {
 		f.owner = r
 	}
+}
+
+// ReadComment scans r for ARC 6+ and PAK archive comments without decompressing files.
+func ReadComment(r io.ReadSeeker) (string, error) {
+	var comments []string
+	found := false
+
+	for {
+		var prefix [2]byte
+		_, err := io.ReadFull(r, prefix[:])
+		if err != nil || prefix[0] != special {
+			if !found {
+				return "", ErrFormat
+			}
+			break
+		}
+		found = true
+
+		method := prefix[1]
+		if method == 0 {
+			break
+		}
+		if method == infoMethod {
+			comment, infoErr := readInfo(r)
+			if infoErr != nil {
+				return "", infoErr
+			}
+			if comment != "" {
+				comments = append(comments, comment)
+			}
+			continue
+		}
+		if method > maxMethod {
+			return "", ErrFormat
+		}
+		err = skipEntry(r, method)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	return strings.Join(comments, "\n"), nil
+}
+
+// readInfo reads one ARC info record and returns its text when subtype is commentType.
+func readInfo(r io.Reader) (string, error) {
+	var lenBuf [2]byte
+	_, err := io.ReadFull(r, lenBuf[:])
+	if err != nil {
+		return "", ErrFormat
+	}
+	size := int(binary.LittleEndian.Uint16(lenBuf[:]))
+	if size == 0 {
+		return "", ErrFormat
+	}
+	buf := make([]byte, size)
+	_, err = io.ReadFull(r, buf)
+	if err != nil {
+		return "", ErrFormat
+	}
+	if buf[0] != commentType {
+		return "", nil
+	}
+	return string(bytes.TrimRight(buf[1:], "\x00")), nil
+}
+
+// skipEntry seeks past one file entry header and its compressed data.
+func skipEntry(r io.ReadSeeker, method byte) error {
+	length := headerLen
+	if Method(method) == OldStored {
+		length = headerXLen
+	}
+	var raw [headerLen]byte
+	_, err := io.ReadFull(r, raw[:length])
+	if err != nil {
+		return ErrFormat
+	}
+	h := header(Method(method), raw[:length])
+	_, err = r.Seek(int64(h.CompressedSize), io.SeekCurrent)
+	if err != nil {
+		return fmt.Errorf(format, "seek entry", err)
+	}
+	return nil
 }
 
 // read reads the next archive entry header starting at offset.
