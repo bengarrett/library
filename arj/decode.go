@@ -373,6 +373,9 @@ func decode(r io.Reader, size int) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		if dec.br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
+		}
 		if symbol < literalLimit {
 			b := byte(symbol)
 			out = append(out, b)
@@ -384,6 +387,9 @@ func decode(r io.Reader, size int) ([]byte, error) {
 		dist, err := dec.decode()
 		if err != nil {
 			return nil, err
+		}
+		if dec.br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
 		}
 		length := int(symbol) - literalLimit + threshold
 		out, winPos = copyMatch(out, window, winPos, dist, length, size)

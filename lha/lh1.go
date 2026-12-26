@@ -203,6 +203,9 @@ func decodeLH1(r io.Reader, size int) ([]byte, error) {
 
 	for len(out) < size {
 		symbol := tree.decode(br)
+		if br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
+		}
 		if symbol >= 0 && symbol < literals {
 			b := byte(symbol)
 			out = append(out, b)
@@ -212,6 +215,9 @@ func decodeLH1(r io.Reader, size int) ([]byte, error) {
 		}
 
 		distance := decodePos(br)
+		if br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
+		}
 		length := symbol - literals + threshold
 		for range length {
 			if len(out) >= size {

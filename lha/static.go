@@ -386,6 +386,9 @@ func static(r io.Reader, size int, dictionary uint) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		if decoder.br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
+		}
 		if symbol < literals {
 			b := byte(symbol)
 			dst = append(dst, b)
@@ -397,6 +400,9 @@ func static(r io.Reader, size int, dictionary uint) ([]byte, error) {
 		distance, err := decoder.distance()
 		if err != nil {
 			return nil, err
+		}
+		if decoder.br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
 		}
 		dst, pos = copyMatch(dst, window, pos, distance, int(symbol)-literals+threshold, size)
 	}

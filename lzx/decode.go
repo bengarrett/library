@@ -3,6 +3,7 @@ package lzx
 
 import (
 	"fmt"
+	"io"
 	"math"
 )
 
@@ -72,18 +73,20 @@ var base = [...]uint32{
 // bitReader reads bits one small chunk at a time from 16-bit big-endian words,
 // lowest bit first, as used by Amiga LZX files.
 type bitReader struct {
-	data []byte // packed input bytes
-	pos  int    // next unread byte index in data
-	buf  uint32 // bits already loaded and waiting to be read
-	bits int    // number of unread bits currently in buf
+	data    []byte // packed input bytes
+	pos     int    // next unread byte index in data
+	buf     uint32 // bits already loaded and waiting to be read
+	bits    int    // number of unread bits currently in buf
+	pastEOF bool   // true once read or skip consumes past available bits
 }
 
 func newBitReader(data []byte) *bitReader {
 	return &bitReader{
-		data: data,
-		pos:  0,
-		buf:  0,
-		bits: 0,
+		data:    data,
+		pos:     0,
+		buf:     0,
+		bits:    0,
+		pastEOF: false,
 	}
 }
 
@@ -111,6 +114,12 @@ func (b *bitReader) read(n int) uint32 {
 	if b.bits < n {
 		b.ensure(n)
 	}
+	if b.bits < n {
+		b.pastEOF = true
+		b.bits = 0
+		b.buf = 0
+		return 0
+	}
 	v := b.buf & ((1 << n) - 1)
 	b.buf >>= n
 	b.bits -= n
@@ -118,6 +127,12 @@ func (b *bitReader) read(n int) uint32 {
 }
 
 func (b *bitReader) skip(n int) {
+	if b.bits < n {
+		b.pastEOF = true
+		b.bits = 0
+		b.buf = 0
+		return
+	}
 	b.buf >>= n
 	b.bits -= n
 }
@@ -440,12 +455,18 @@ func (d *decoder) decode(total int) ([]byte, error) {
 
 		if d.blockType == modeRaw {
 			out = d.copyRaw(out, total)
+			if d.br.pastEOF {
+				return nil, io.ErrUnexpectedEOF
+			}
 			continue
 		}
 
 		sym, err := d.litTable.decode(d.br)
 		if err != nil {
 			return nil, err
+		}
+		if d.br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
 		}
 		if sym < litCount {
 			out = d.emitByte(out, byte(sym&byteMask))
@@ -456,6 +477,9 @@ func (d *decoder) decode(total int) ([]byte, error) {
 		out, err = d.copyMatch(out, sym, total)
 		if err != nil {
 			return nil, err
+		}
+		if d.br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
 		}
 	}
 

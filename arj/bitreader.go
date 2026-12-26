@@ -7,17 +7,21 @@ import (
 )
 
 type bitReader struct {
-	r   *bufio.Reader // underlying byte reader
-	buf uint32        // buffered bits, highest bit first
-	n   uint          // number of valid bits in buf
+	r       *bufio.Reader // underlying byte reader
+	buf     uint32        // buffered bits, highest bit first
+	n       uint          // number of valid bits in buf
+	pad     uint          // trailing zero bits appended after EOF or read error
+	pastEOF bool          // true once skip consumes into padded bits
 }
 
 // newBitReader wraps r in a buffered bit reader, reading the highest bit first.
 func newBitReader(r io.Reader) *bitReader {
 	return &bitReader{
-		r:   bufio.NewReader(r),
-		buf: 0,
-		n:   0,
+		r:       bufio.NewReader(r),
+		buf:     0,
+		n:       0,
+		pad:     0,
+		pastEOF: false,
 	}
 }
 
@@ -30,6 +34,7 @@ func (b *bitReader) fill(need uint) {
 		if err != nil {
 			b.buf <<= byteBits
 			b.n += byteBits
+			b.pad += byteBits
 			continue
 		}
 		b.buf = (b.buf << byteBits) | uint32(by)
@@ -57,6 +62,9 @@ func (b *bitReader) skip(n uint) {
 	}
 	b.fill(n)
 	b.n -= n
+	if b.n < b.pad {
+		b.pastEOF = true
+	}
 }
 
 // next returns the n bits and advances the reader.

@@ -23,8 +23,14 @@ func fastest(r io.Reader, size int) ([]byte, error) {
 
 	for len(out) < size {
 		length := br.length()
+		if br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
+		}
 		if length == 0 {
 			b := byte(br.next(literalBits) & byteMask)
+			if br.pastEOF {
+				return nil, io.ErrUnexpectedEOF
+			}
 			out = append(out, b)
 			window[winPos] = b
 			winPos = (winPos + 1) & arjWinMask
@@ -32,6 +38,9 @@ func fastest(r io.Reader, size int) ([]byte, error) {
 		}
 
 		dist := br.distance()
+		if br.pastEOF {
+			return nil, io.ErrUnexpectedEOF
+		}
 		out, winPos = copyMatch(out, window, winPos, dist, length+threshold-1, size)
 	}
 
