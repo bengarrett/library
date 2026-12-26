@@ -29,10 +29,7 @@ import (
 	"sync"
 )
 
-var (
-	ErrData     = errors.New("expand: corrupt compressed data")
-	ErrOverflow = errors.New("expand: integer overflow")
-)
+var ErrData = errors.New("expand: corrupt compressed data")
 
 const (
 	Expand2 uint16 = iota + 2 // Method 2: Reduced/Expand with compression factor 1

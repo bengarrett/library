@@ -443,8 +443,7 @@ func (d *decoder) literal() error {
 	return nil
 }
 
-// match decodes a length and distance pair to
-// reports true when the end-of-stream marker is reached.
+// match decodes a length and distance pair and reports true when the end-of-stream marker is reached.
 func (d *decoder) match() (bool, error) {
 	length, highBits, done, err := d.length()
 	if err != nil || done {

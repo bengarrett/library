@@ -157,7 +157,7 @@ func (r *Reader) Read(p []byte) (int, error) {
 }
 
 // handleEOF finishes reading at EOF
-// or returns ErrCorrupt if output is unexpectantly short.
+// or returns ErrCorrupt if output is unexpectedly short.
 func (r *Reader) handleEOF(n int) (int, error) {
 	if r.written < r.Size {
 		r.err = ErrCorrupt

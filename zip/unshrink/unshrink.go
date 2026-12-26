@@ -30,10 +30,7 @@ import (
 	"sync"
 )
 
-var (
-	ErrCorrupt  = errors.New("unshrink: corrupt compressed data")
-	ErrOverflow = errors.New("unshrink: integer overflow")
-)
+var ErrCorrupt = errors.New("unshrink: corrupt compressed data")
 
 const Unshrink uint16 = 1 // Method 1: Shrink/Unshrink
 

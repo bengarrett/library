@@ -5,7 +5,7 @@
 //
 //   - FAT12 was used on PC/MS-DOS floppy disks.
 //   - FAT16 was developed for MS-DOS v3 for use with hard drives.
-//   - FAT32 was introduced in Micrsoft Windows 95 and permits longer filenames and paths.
+//   - FAT32 was introduced in Microsoft Windows 95 and permits longer filenames and paths.
 //
 // Format references include the Microsoft FAT32 File System Specification
 // ([fatgen103]) and the OSDev FAT documentation.
