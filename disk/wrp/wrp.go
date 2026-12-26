@@ -29,7 +29,7 @@ import (
 
 var (
 	ErrInvalid     = errors.New("wrp: invalid v1.1 archive")
-	ErrUnsupported = errors.New("wrp: copy protected tracks")
+	ErrUnsupported = errors.New("wrp: unsupported raw tracks")
 )
 
 const (
@@ -102,6 +102,9 @@ func Read(r io.Reader) (*Image, error) {
 			break
 		}
 		h, err := validate(&hdr)
+		if errors.Is(err, ErrUnsupported) {
+			return img, ErrUnsupported
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -155,6 +158,9 @@ func ReadBanners(r io.Reader) ([]string, error) {
 			break
 		}
 		h, err := validate(&hdr)
+		if errors.Is(err, ErrUnsupported) {
+			break
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -244,7 +250,7 @@ func validate(hdr *rawHeader) (header, error) {
 
 	track := binary.BigEndian.Uint16(hdr[trackStart:trackEnd])
 	if hdr[algoHiIdx] != 0 || hdr[algoLoIdx] > byte(algoRLE) {
-		// Bytes 16..17 equal to 0x0002 mark copy-protected track records.
+		// Bytes 16..17 equal to 0x0002 mark Warp raw (non-sector) track records.
 		if track != trackBanner && hdr[16] == 0 && hdr[17] == 2 {
 			return header{}, ErrUnsupported
 		}

@@ -159,6 +159,21 @@ func TestReadBanners(t *testing.T) {
 		be.Equal(t, got, []string{"after"})
 	})
 
+	t.Run("stops at copy-protected track and returns banners", func(t *testing.T) {
+		t.Parallel()
+
+		protected := buildWRPChunk(0, 0, 4, []byte("raw-mfm-data"))
+		protected[17] = 2
+
+		var stream bytes.Buffer
+		stream.Write(buildWRPChunk(0xFFFF, 0, 0, []byte("before protected")))
+		stream.Write(protected)
+
+		got, err := wrp.ReadBanners(bytes.NewReader(stream.Bytes()))
+		be.Err(t, err, nil)
+		be.Equal(t, got, []string{"before protected"})
+	})
+
 	t.Run("invalid", func(t *testing.T) {
 		t.Parallel()
 
