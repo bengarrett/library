@@ -176,6 +176,7 @@ func newDecoder(src []byte, maxBits int, blockMode bool) *decoder {
 
 // decode reads and expands LZW codes until the input stream ends.
 func (d *decoder) decode() ([]byte, error) {
+	const maxOutput = 256 << 20 // cap decompressed output at 256 MiB
 	var out []byte
 	for {
 		code, ok := d.br.read(d.codeSize)
@@ -192,6 +193,9 @@ func (d *decoder) decode() ([]byte, error) {
 			return nil, err
 		}
 		for depth > 0 {
+			if len(out) >= maxOutput {
+				return nil, ErrCorrupt
+			}
 			depth--
 			out = append(out, d.stack[depth])
 		}

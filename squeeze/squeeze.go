@@ -165,7 +165,10 @@ func readTree(r io.Reader) ([]huffNode, error) {
 
 // decodeHuffman decodes the bit stream using nodes until the special EOF token.
 func decodeHuffman(r io.Reader, nodes []huffNode) ([]byte, error) {
-	const maxBits = 7
+	const (
+		maxBits   = 7
+		maxOutput = 256 << 20 // cap decompressed output at 256 MiB
+	)
 	br, ok := r.(io.ByteReader)
 	if !ok {
 		br = bufio.NewReader(r)
@@ -184,6 +187,9 @@ func decodeHuffman(r io.Reader, nodes []huffNode) ([]byte, error) {
 		}
 		if val < 0 || val > special {
 			return nil, fmt.Errorf(format, fmt.Sprintf("invalid symbol %d", val), ErrTree)
+		}
+		if buf.Len() >= maxOutput {
+			return nil, fmt.Errorf(format, "output exceeds limit", ErrTree)
 		}
 		buf.WriteByte(byte(val)) //nolint:gosec // val is in range 0 to 255
 	}

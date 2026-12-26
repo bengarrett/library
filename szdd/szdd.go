@@ -99,14 +99,18 @@ func NewReader(r io.Reader) (*Reader, error) {
 
 // Decompress decompresses a complete SZDD file.
 func Decompress(data []byte) ([]byte, error) {
+	const maxOutput = 256 << 20 // cap decompressed output at 256 MiB
 	r, err := NewReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
 
-	out, err := io.ReadAll(r)
+	out, err := io.ReadAll(io.LimitReader(r, maxOutput+1))
 	if err != nil {
 		return nil, fmt.Errorf(format, "decompress", err)
+	}
+	if len(out) > maxOutput {
+		return nil, fmt.Errorf(format, "output exceeds limit", ErrCorrupt)
 	}
 	return out, nil
 }

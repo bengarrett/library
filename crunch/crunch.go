@@ -353,7 +353,10 @@ func decode(br *bufio.Reader) ([]byte, error) {
 	var state state
 	state.reset()
 
-	const full = 2
+	const (
+		full      = 2
+		maxOutput = 256 << 20 // cap decompressed output at 256 MiB
+	)
 	previous := uint16(v2NoPrefix)
 	var buf bytes.Buffer
 	for {
@@ -378,6 +381,9 @@ func decode(br *bufio.Reader) ([]byte, error) {
 		err = state.decode(code, &buf)
 		if err != nil {
 			return nil, err
+		}
+		if buf.Len() > maxOutput {
+			return nil, ErrCorrupt
 		}
 
 		// Once fullFlag reaches full, after filling the last 12-bit slot and
@@ -522,6 +528,7 @@ func decruncher(br *bufio.Reader) ([]byte, error) {
 	var raw bytes.Buffer
 	raw.WriteByte(first)
 
+	const maxOutput = 256 << 20 // cap decompressed output at 256 MiB
 	stack := make([]byte, 0, maxCode)
 	for {
 		code, err := bits.read(maxBits)
@@ -544,6 +551,9 @@ func decruncher(br *bufio.Reader) ([]byte, error) {
 		}
 		for _, b := range slices.Backward(stack) {
 			raw.WriteByte(b)
+		}
+		if raw.Len() > maxOutput {
+			return nil, ErrCorrupt
 		}
 		if remaining > 0 {
 			table.update(previous, first)
