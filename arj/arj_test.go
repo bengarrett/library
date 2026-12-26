@@ -165,3 +165,27 @@ func TestErrors(t *testing.T) {
 	_, err = r.Files[0].Open()
 	be.Err(t, err, arj.ErrCRC)
 }
+
+func TestReadComment(t *testing.T) {
+	t.Parallel()
+
+	var mainHdr bytes.Buffer
+	fixed := make([]byte, 30)
+	fixed[0] = 30
+	mainHdr.Write(fixed)
+	mainHdr.WriteString("test.arj\x00")
+	mainHdr.WriteString("hello arj\x00")
+	data := buildARJBlock(mainHdr.Bytes())
+
+	got, err := arj.ReadComment(bytes.NewReader(data))
+	be.Err(t, err, nil)
+	be.Equal(t, got, "hello arj")
+
+	bad := append([]byte(nil), data...)
+	bad[10] ^= 0xFF
+	_, err = arj.ReadComment(bytes.NewReader(bad))
+	be.True(t, errors.Is(err, arj.ErrFormat))
+
+	_, err = arj.ReadComment(bytes.NewReader([]byte("not arj")))
+	be.True(t, errors.Is(err, arj.ErrFormat))
+}

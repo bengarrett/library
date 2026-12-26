@@ -161,6 +161,38 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	}, nil
 }
 
+// ReadComment reads the archive comment from the main ARJ header in r without scanning file entries.
+func ReadComment(r io.Reader) (string, error) {
+	const prefixLen = 4
+	var prefix [prefixLen]byte
+	_, err := io.ReadFull(r, prefix[:])
+	if err != nil {
+		return "", ErrFormat
+	}
+	if prefix[0] != headerID0 || prefix[1] != headerID1 {
+		return "", ErrFormat
+	}
+
+	basic := int(binary.LittleEndian.Uint16(prefix[2:4]))
+	if basic < minHeader || basic > maxHeader {
+		return "", ErrFormat
+	}
+
+	buf := make([]byte, basic+crcLen)
+	_, err = io.ReadFull(r, buf)
+	if err != nil {
+		return "", ErrFormat
+	}
+	body := buf[:basic]
+	want := binary.LittleEndian.Uint32(buf[basic:])
+	if crc32.ChecksumIEEE(body) != want {
+		return "", ErrFormat
+	}
+
+	_, comment := info(body)
+	return comment, nil
+}
+
 // block reads one ARJ header block, comprising the magic, basic header, CRC-32, and extended headers.
 func block(
 	r io.ReaderAt, offset, size int64,
