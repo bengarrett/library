@@ -89,8 +89,9 @@ type Header struct {
 	Size           uint32    // size of original data in bytes
 	Modified       time.Time // last modification timestamp
 	CRC            uint16    // CRC-16 checksum of the uncompressed data
-	Level          byte      // header format level, 0, 1, or 2
+	Level          byte      // header format level, 0, 1, 2, or 3
 	IsDir          bool      // true if the entry is a directory
+	Comment        string    // comment text from extended header, if present
 }
 
 // File represents a file entry within an archive.
@@ -122,12 +123,14 @@ func (f *File) Open() (io.ReadCloser, error) {
 
 // Reader provides read access to the entries of an archive.
 type Reader struct {
-	Files []*File
+	Files   []*File
+	Comment string // first comment found in the archive, if any
 }
 
 // NewReader returns a new Reader reading from r, which must have the given size.
 func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 	var files []*File
+	var comment string
 	var offset int64
 
 	for offset < size {
@@ -138,6 +141,9 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		if done {
 			break
 		}
+		if comment == "" && file.Comment != "" {
+			comment = file.Comment
+		}
 		files = append(files, file)
 		offset = nextOffset
 	}
@@ -146,7 +152,44 @@ func NewReader(r io.ReaderAt, size int64) (*Reader, error) {
 		return nil, ErrFormat
 	}
 
-	return &Reader{Files: files}, nil
+	return &Reader{Files: files, Comment: comment}, nil
+}
+
+// ReadComment reads the first archive comment from r without decompressing any files.
+func ReadComment(r io.ReadSeeker) (string, error) {
+	size, err := r.Seek(0, io.SeekEnd)
+	if err != nil {
+		return "", fmt.Errorf(format, "seek end", err)
+	}
+	_, err = r.Seek(0, io.SeekStart)
+	if err != nil {
+		return "", fmt.Errorf(format, "seek start", err)
+	}
+
+	reader, err := NewReader(seekReaderAt{r: r}, size)
+	if err != nil {
+		return "", err
+	}
+	return reader.Comment, nil
+}
+
+type seekReaderAt struct {
+	r io.ReadSeeker
+}
+
+func (s seekReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	_, err := s.r.Seek(off, io.SeekStart)
+	if err != nil {
+		return 0, fmt.Errorf(format, "seek", err)
+	}
+	n, err := s.r.Read(p)
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return n, io.EOF
+		}
+		return n, fmt.Errorf(format, "read", err)
+	}
+	return n, nil
 }
 
 // ReadCloser is a Reader that must be closed when no longer needed.

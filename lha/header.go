@@ -17,16 +17,21 @@ const (
 	level0 = 0
 	level1 = 1
 	level2 = 2
+	level3 = 3
 
-	minHeader   = 21   // minimum base header length
-	level2Off   = 26   // level 2 extended header offset
-	extraBytes  = 2    // trailing checksum or size bytes
+	minHeader   = 21 // minimum base header length
+	level2Off   = 26 // level 2 extended header offset
+	level3Off   = 32 // level 3 extended header offset
+	extraBytes  = 2  // trailing checksum or size bytes
+	ext32Tail   = 4  // trailing 32-bit next-header size
+	maxExtSize  = 64 * 1024
 	unixLen     = 4    // Unix timestamp field length
 	methodOff   = 2    // method field offset
 	methodLen   = 5    // method field length
 	extCommon   = 0x00 // common extended header
 	extFilename = 0x01 // filename extended header
 	extDir      = 0x02 // directory path extended header
+	extComment  = 0x3F // comment extended header
 	extUnixTime = 0x54 // Unix timestamp extended header
 
 	fmtEntry = "lha entry %s exceeds archive bounds: %w"
@@ -66,6 +71,9 @@ func readHeader(r io.ReaderAt, offset, size int64) (*File, int64, bool, error) {
 		return file, next, false, err
 	case level2:
 		file, next, err := readLevel2(r, offset, size)
+		return file, next, false, err
+	case level3:
+		file, next, err := readLevel3(r, offset, size)
 		return file, next, false, err
 	default:
 		return nil, offset, false, fmt.Errorf("unsupported header level %d: %w", level, ErrFormat)
@@ -114,6 +122,7 @@ func readLevel0(r io.ReaderAt, offset, size int64, probe []byte) (*File, int64, 
 		CRC:            crc,
 		Level:          level0,
 		IsDir:          method == LHD,
+		Comment:        "",
 		offset:         dataOffset,
 		r:              r,
 	}, nextOffset, nil
@@ -172,6 +181,7 @@ func readLevel1(r io.ReaderAt, offset, size int64, probe []byte) (*File, int64, 
 		CRC:            binary.LittleEndian.Uint16(b[22+nameLen : 24+nameLen]),
 		Level:          level1,
 		IsDir:          method == LHD,
+		Comment:        extInfo.comment,
 		offset:         dataOffset,
 		r:              r,
 	}, nextOffset, nil
@@ -235,15 +245,108 @@ func readLevel2(r io.ReaderAt, offset, size int64) (*File, int64, error) {
 		CRC:            crc,
 		Level:          level2,
 		IsDir:          method == LHD,
+		Comment:        extInfo.comment,
 		offset:         dataOffset,
 		r:              r,
 	}, nextOffset, nil
 }
 
-// extHeader stores metadata parsed from chained level 1 and level 2 extended headers.
+// readLevel3 parses an LHA level 3 file header and its 32-bit extended headers.
+func readLevel3(r io.ReaderAt, offset, size int64) (*File, int64, error) {
+	if offset+level3Off > size {
+		return nil, offset, ErrFormat
+	}
+
+	var raw [level3Off]byte
+	_, err := r.ReadAt(raw[:], offset)
+	if err != nil {
+		return nil, offset, fmt.Errorf(format, "read level 3", err)
+	}
+
+	total := int64(binary.LittleEndian.Uint32(raw[24:28]))
+	if total < level3Off || offset+total > size {
+		return nil, offset, ErrFormat
+	}
+
+	method := Method(raw[methodOff : methodOff+methodLen])
+	compSize := binary.LittleEndian.Uint32(raw[7:11])
+	origSize := binary.LittleEndian.Uint32(raw[11:15])
+	unixTime := binary.LittleEndian.Uint32(raw[15:19])
+	crc := binary.LittleEndian.Uint16(raw[21:23])
+	extSize := binary.LittleEndian.Uint32(raw[28:32])
+
+	extInfo, err := headers32(r, offset+level3Off, offset+total, extSize)
+	if err != nil {
+		return nil, offset, err
+	}
+
+	name := join("", extInfo)
+	dataOffset := offset + total
+	nextOffset := dataOffset + int64(compSize)
+	if nextOffset > size {
+		return nil, offset, fmt.Errorf(fmtEntry, name, ErrFormat)
+	}
+
+	return &File{
+		Name:           name,
+		Compression:    method,
+		CompressedSize: compSize,
+		Size:           origSize,
+		Modified:       time.Unix(int64(unixTime), 0),
+		CRC:            crc,
+		Level:          level3,
+		IsDir:          method == LHD,
+		Comment:        extInfo.comment,
+		offset:         dataOffset,
+		r:              r,
+	}, nextOffset, nil
+}
+
+// headers32 reads chained 32-bit extended headers until a zero-length terminator is reached.
+func headers32(r io.ReaderAt, offset, limit int64, size uint32) (extHeader, error) {
+	var info extHeader
+	var total int64
+	length := int64(size)
+
+	for length > 0 {
+		if length < ext32Tail+1 || length > maxExtSize || offset+total+length > limit {
+			return info, ErrFormat
+		}
+		buf := make([]byte, length)
+		_, err := r.ReadAt(buf, offset+total)
+		if err != nil {
+			return info, fmt.Errorf(format, "read ext header", err)
+		}
+		total += length
+		applyExt(&info, buf[0], buf[1:length-ext32Tail])
+		length = int64(binary.LittleEndian.Uint32(buf[length-ext32Tail:]))
+	}
+
+	return info, nil
+}
+
+// applyExt records one extended header field into info.
+func applyExt(info *extHeader, extType byte, payload []byte) {
+	switch extType {
+	case extCommon:
+	case extFilename:
+		info.name = cleanPath(string(payload))
+	case extDir:
+		info.dir = cleanPath(string(payload))
+	case extComment:
+		info.comment = string(payload)
+	case extUnixTime:
+		if len(payload) >= unixLen {
+			info.modified = time.Unix(int64(binary.LittleEndian.Uint32(payload[:4])), 0)
+		}
+	}
+}
+
+// extHeader stores metadata parsed from chained extended headers.
 type extHeader struct {
 	name     string    // filename override from extended header
 	dir      string    // directory path from extended header
+	comment  string    // comment text from extended header
 	modified time.Time // Unix modification timestamp, if present
 }
 
@@ -263,21 +366,7 @@ func headers(r io.ReaderAt, offset, limit int64, size uint16) (extHeader, int64,
 			return info, total, fmt.Errorf(format, "read ext header", err)
 		}
 		total += length
-
-		extType := buf[0]
-		payload := buf[1 : length-2]
-		switch extType {
-		case extCommon:
-		case extFilename:
-			info.name = cleanPath(string(payload))
-		case extDir:
-			info.dir = cleanPath(string(payload))
-		case extUnixTime:
-			if len(payload) >= unixLen {
-				info.modified = time.Unix(int64(binary.LittleEndian.Uint32(payload[:4])), 0)
-			}
-		}
-
+		applyExt(&info, buf[0], buf[1:length-2])
 		length = int64(binary.LittleEndian.Uint16(buf[length-2:]))
 	}
 
