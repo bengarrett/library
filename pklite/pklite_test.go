@@ -175,6 +175,21 @@ func TestCorrupt(t *testing.T) {
 	be.True(t, err != nil)
 }
 
+func TestIsEXEScrubbedSignature(t *testing.T) {
+	t.Parallel()
+	orig := read(t, exe115)
+	scrubbed := bytes.Clone(orig)
+	// Overwrite "PKLITE" at offset 0x1e to simulate a scrubbed header.
+	copy(scrubbed[0x1e:0x24], "XXXXXX")
+	be.True(t, pklite.IsEXE(scrubbed))
+
+	want, err := pklite.Decompress(orig)
+	be.Err(t, err, nil)
+	got, err := pklite.Decompress(scrubbed)
+	be.Err(t, err, nil)
+	be.True(t, bytes.Equal(got, want))
+}
+
 func FuzzDecompress(f *testing.F) {
 	for _, n := range []string{beta, v115, exe115, exeV3, exeV3A, exeV1E} {
 		b, err := os.ReadFile(filepath.Join("..", "testdata", n))

@@ -126,9 +126,16 @@ func readHeader(data []byte) (header, bool) {
 
 // IsEXE reports whether data looks like a PKLITE compressed EXE file.
 func IsEXE(data []byte) bool {
-	_, ok := readHeader(data)
-	return ok && len(data) >= sigOffset+sigSize &&
-		bytes.Equal(data[sigOffset:sigOffset+sigSize], []byte(signature))
+	h, ok := readHeader(data)
+	if !ok {
+		return false
+	}
+	if len(data) >= sigOffset+sigSize &&
+		bytes.Equal(data[sigOffset:sigOffset+sigSize], []byte(signature)) {
+		return true
+	}
+	_, err := analyze(data, h)
+	return err == nil
 }
 
 // find searches mem between from and to for pattern, returning its index or -1.
