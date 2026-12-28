@@ -28,6 +28,7 @@ I created the Library package because I needed a reliable way to handle these ol
 | [squeeze](squeeze/squeeze.go)            | Compressed | `.?Q?`         | [Squeeze](https://fileformats.archiveteam.org/wiki/Squeeze) files                                                                        |
 | [szdd](szdd/szdd.go)                     | Compressed | `.??_`         | [SZDD](https://fileformats.archiveteam.org/wiki/MS-DOS_installation_compression) files made with `COMPRESS.EXE` for MS-DOS 5+            |
 | [pklite](pklite/pklite.go)               | Compressed | `.COM`, `.EXE` | [PKLITE](https://fileformats.archiveteam.org/wiki/PKLITE) by PKWARE compressed DOS executables                                           |
+| [shrinker](shrinker/shrinker.go)         | Compressed | `.EXE`         | [Shrinker](https://fileformats.archiveteam.org/wiki/Shrinker) v3.2-3.3 by Blink Inc. compressed Win32 PE executables                    |
 | [thedraw](thedraw/thedraw.go)            | Compressed | `.COM`         | [TheDraw](https://fileformats.archiveteam.org/wiki/TheDraw_COM) self-displaying DOS ANSI screen saves                                    |
 | [xpk](xpk/xpk.go)                        | Compressed |                | Amiga [XPK](https://fileformats.archiveteam.org/wiki/XPK) containers: GZIP, BZP2, NUKE, and NONE                                         |
 | [zip/unshrink](zip/unshrink/unshrink.go) | Register   | `.ZIP`         | Unshrink [ZIP](https://fileformats.archiveteam.org/wiki/ZIP) files using the Shrink method                                               |
@@ -221,7 +222,6 @@ Reference implementations and decompression libraries used while building or doc
 - [DIET](<https://fileformats.archiveteam.org/wiki/DIET_(compression)>) - Executable and data file packer by Teddy Matsumoto, 1991-1992.
 - [EXEPACK](https://fileformats.archiveteam.org/wiki/EXEPACK) - Packer shipped with MASM and LINK by Microsoft, 1985-1990.
 - [LZEXE](https://fileformats.archiveteam.org/wiki/LZEXE) - Packer by Fabrice Bellard, 1989-1990.
-- **[shrinker](https://fileformats.archiveteam.org/wiki/Shrinker)** - Commercial linker and packer by Blinkinc, 1990s.
 - [TinyProg](https://fileformats.archiveteam.org/wiki/TINYPROG) - Compact packer by Thomas Pytel, 1991-1994.
 - **[UPX](https://fileformats.archiveteam.org/wiki/UPX)** - Open-source executable packer by Markus Oberhumer, Laszlo Molnar, and John Reiser, 1996-present.
 - [WWPack](https://fileformats.archiveteam.org/wiki/WWPACK) - High-ratio packer by Piotr Warezak and Rafal Wierzbicki, 1994-1997.
