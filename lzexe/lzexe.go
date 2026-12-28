@@ -28,6 +28,7 @@ const (
 	sigLen     = 4
 	sig09      = "LZ09"
 	sig91      = "LZ91"
+	stub91Sig  = "\x06\x0e\x1f\x8b\x0e\x0c\x00\x8b\xf1\x4e\x89\xf7\x8c\xdb\x03\x1e\x0a\x00\x8e\xc3\xfd\xf3\xa4"
 	infoSize   = 0x10 // program details block
 	wordSize   = 2
 	relocSize  = 4 // offset and segment pair
@@ -52,14 +53,28 @@ const (
 
 // IsEXE reports whether data looks like an LZEXE program.
 func IsEXE(data []byte) bool {
+	return detectSig(data) != ""
+}
+
+func detectSig(data []byte) string {
 	if len(data) < sigOff+sigLen {
-		return false
+		return ""
 	}
 	if binary.LittleEndian.Uint16(data[0:2]) != mzMagic {
-		return false
+		return ""
 	}
 	sig := string(data[sigOff : sigOff+sigLen])
-	return sig == sig09 || sig == sig91
+	if sig == sig09 || sig == sig91 {
+		return sig
+	}
+	hdr := readHeader(data)
+	ip := int(binary.LittleEndian.Uint16(data[0x14:0x16]))
+	entry := (int(hdr.headerParas)+int(hdr.codeSeg))*paraSize + ip
+	if entry >= mzSize && entry+len(stub91Sig) <= len(data) &&
+		string(data[entry:entry+len(stub91Sig)]) == stub91Sig {
+		return sig91
+	}
+	return ""
 }
 
 // Open reads and decompresses the named LZEXE executable.
@@ -83,10 +98,10 @@ func Read(r io.Reader) ([]byte, error) {
 
 // Decompress unpacks an LZEXE program back into a normal MS-DOS executable.
 func Decompress(data []byte) ([]byte, error) {
-	if !IsEXE(data) {
+	sig := detectSig(data)
+	if sig == "" {
 		return nil, ErrFormat
 	}
-	sig := string(data[sigOff : sigOff+sigLen])
 	hdr := readHeader(data)
 	stub := (int(hdr.headerParas) + int(hdr.codeSeg)) * paraSize
 	if stub < 0 || stub+infoSize > len(data) {
