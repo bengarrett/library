@@ -289,6 +289,17 @@ func original(data []byte) ([]byte, error) {
 
 	// the compressed relocation table, then the footer of the registers
 	table, pos, err := relocations(data[:max(h.end-footerSize, 0)], pos, p.extra)
+	if err != nil && h.end < len(data) {
+		// Some modified-header PKLITE executables leave lastPage 1 byte short,
+		// placing the relocation terminator and 8-byte footer at h.end+1.
+		h.end++
+		code, pos, err = decode(data[:h.end], p.dataPos,
+			options{large: p.large, extra: p.extra, prehistory: false})
+		if err != nil {
+			return nil, err
+		}
+		table, pos, err = relocations(data[:max(h.end-footerSize, 0)], pos, p.extra)
+	}
 	if err != nil {
 		return nil, err
 	}
