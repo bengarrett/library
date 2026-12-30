@@ -3,6 +3,7 @@ package upx
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"hash/adler32"
 	"math"
 
@@ -10,22 +11,23 @@ import (
 )
 
 const (
-	hintSize      = 2
-	nameKind      = 1
-	ordinalKind   = 0xFF
-	relocEscape   = 0xF0
-	relocAlign    = 4
-	relocBias     = 4
-	maxImageSize  = 64 << 20
-	stubSkipBytes = 4 // "b9 <count:4>" match count inside 0x26 unfilter stub
-	stubCountSize = 4
-	metaMinSize   = 8
-	metaRelocSize = 12
-	dwordSize     = 4
-	shortSize     = 2
-	halfShift     = 16
-	pageShift     = 12
-	stubFilterSig = "\x8A\x07\x47\x2C\xE8\x3C\x01"
+	hintSize           = 2
+	nameKind           = 1
+	ordinalKind        = 0xFF
+	relocEscape        = 0xF0
+	relocAlign         = 4
+	relocBias          = 4
+	maxImageSize       = 64 << 20
+	stubSkipBytes      = 4 // "b9 <count:4>" match count inside 0x26 unfilter stub
+	stubCountSize      = 4
+	metaMinSize        = 8
+	metaRelocSize      = 12
+	minPEHeaderVersion = 11 // UPX < 1.07 (ver <= 10) omits the original PE header
+	dwordSize          = 4
+	shortSize          = 2
+	halfShift          = 16
+	pageShift          = 12
+	stubFilterSig      = "\x8A\x07\x47\x2C\xE8\x3C\x01"
 )
 
 type layout struct {
@@ -68,7 +70,7 @@ func unpackPE(data []byte, head header) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rebuildPE(data, info, plain)
+	return rebuildPE(data, info, plain, head.version)
 }
 
 func locatePEPayload(data []byte, head header, stubOffset int) (int, []byte, error) {
@@ -129,8 +131,8 @@ func findFilterLimit(data []byte, info layout, stubStart int) int {
 	return int(binary.LittleEndian.Uint32(stub[pos-stubCountSize : pos]))
 }
 
-func rebuildPE(data []byte, info layout, plain []byte) ([]byte, error) {
-	meta, hdr, err := readMetaBlock(plain)
+func rebuildPE(data []byte, info layout, plain []byte, version byte) ([]byte, error) {
+	meta, hdr, err := readMetaBlock(plain, version)
 	if err != nil {
 		return nil, err
 	}
@@ -152,17 +154,17 @@ func rebuildPE(data []byte, info layout, plain []byte) ([]byte, error) {
 	return assemblePE(data[:info.file.Offset], info.baseVA, hdr, plain, relocData, overlay)
 }
 
-func readMetaBlock(plain []byte) (metadataBlock, []byte, error) {
+func readMetaBlock(plain []byte, version byte) (metadataBlock, []byte, error) {
 	var zero metadataBlock
 	if len(plain) < dwordSize+pe.OptionalOffset {
 		return zero, nil, ErrTruncated
 	}
 	hdrOff := int(binary.LittleEndian.Uint32(plain[len(plain)-dwordSize:]))
 	if hdrOff < 0 || hdrOff+pe.OptionalOffset > len(plain)-dwordSize {
-		return zero, nil, ErrFormat
+		return zero, nil, missingHeaderErr(version)
 	}
 	if binary.LittleEndian.Uint32(plain[hdrOff:hdrOff+pe.SignatureSize]) != pe.Magic {
-		return zero, nil, ErrFormat
+		return zero, nil, missingHeaderErr(version)
 	}
 	count := int(binary.LittleEndian.Uint16(plain[hdrOff+6 : hdrOff+8]))
 	optSize := int(binary.LittleEndian.Uint16(plain[hdrOff+20 : hdrOff+22]))
@@ -188,6 +190,13 @@ func readMetaBlock(plain []byte) (metadataBlock, []byte, error) {
 		}
 	}
 	return meta, hdr, nil
+}
+
+func missingHeaderErr(version byte) error {
+	if version < minPEHeaderVersion {
+		return fmt.Errorf("%w: early releases for win32 did not save the original header", ErrUnsupported)
+	}
+	return ErrFormat
 }
 
 func restoreImports(data []byte, info layout, plain, hdr []byte, importOff int) error {

@@ -7,6 +7,7 @@ import (
 	"hash/adler32"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bengarrett/library/upx"
@@ -245,5 +246,37 @@ func TestWin32PEErrors(t *testing.T) {
 	_, err = upx.Decompress(packed[:testPEHdrSize+8])
 	if !errors.Is(err, upx.ErrTruncated) {
 		t.Fatalf("expected ErrTruncated for short UPX1, got %v", err)
+	}
+}
+
+func TestWin32PEObsoleteVersionError(t *testing.T) {
+	plain := make([]byte, 0x100)
+	binary.LittleEndian.PutUint32(plain[len(plain)-4:], 0x40) // relative tail offset, no PE\0\0 header
+	packedStream := encodeNRV2BLiterals(plain)
+	upx1Size := ((len(packedStream) + 0x200 + 0x1FF) &^ 0x1FF)
+	buf := make([]byte, testPEHdrSize+upx1Size)
+	binary.LittleEndian.PutUint16(buf[0:2], 0x5A4D)
+	binary.LittleEndian.PutUint32(buf[0x3C:0x40], testPEOff)
+	hdr := buildPEHeader(2, 0, 0, 0, 0)
+	sec := hdr[24+testPEOptSize:]
+	writePESection(sec[0:], "UPX0", 0x1000, testPEBaseVA, 0, testPEHdrSize)
+	writePESection(sec[40:], "UPX1", 0x1000, 0x2000, testU32(upx1Size), testPEHdrSize)
+	copy(buf[testPEOff:], hdr)
+	packHdr := buf[testPEHdrSize-32 : testPEHdrSize]
+	writePackHeader(packHdr, plain, packedStream)
+	packHdr[4] = 10 // UPX 1.0x
+	var sum int
+	for _, b := range packHdr[4:31] {
+		sum += int(b)
+	}
+	packHdr[31] = byte(sum % testPESumMod)
+	copy(buf[testPEHdrSize:], packedStream)
+
+	_, err := upx.Decompress(buf)
+	if !errors.Is(err, upx.ErrUnsupported) {
+		t.Fatalf("expected ErrUnsupported for ver=10 PE, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "early releases for win32") {
+		t.Fatalf("expected early release reason in error, got %q", err.Error())
 	}
 }
