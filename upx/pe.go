@@ -17,7 +17,6 @@ const (
 	relocEscape        = 0xF0
 	relocAlign         = 4
 	relocBias          = 4
-	maxImageSize       = 64 << 20
 	stubSkipBytes      = 4 // "b9 <count:4>" match count inside 0x26 unfilter stub
 	stubCountSize      = 4
 	metaMinSize        = 8
@@ -58,7 +57,7 @@ func unpackPE(data []byte, head header) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	plain, err := inflate(packed, head)
+	plain, err := inflate(packed, head.plainSize, head.method)
 	if err != nil {
 		return nil, err
 	}

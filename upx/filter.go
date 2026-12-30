@@ -30,7 +30,7 @@ const (
 )
 
 func supportedFilter(id, format byte) bool {
-	if format == formatWin32PE {
+	if isWideFormat(format) {
 		switch id {
 		case filterNone, filterCall32Tag, filterBoth32Tag, filterBranch32Tag, filterBranch32Wide:
 			return true
@@ -42,8 +42,8 @@ func supportedFilter(id, format byte) bool {
 }
 
 func unfilter(buf []byte, id, tag, format byte, limit int) error {
-	if format == formatWin32PE {
-		return unfilterPE(buf, id, tag, limit)
+	if isWideFormat(format) {
+		return unfilter32(buf, id, tag, limit)
 	}
 	base := uint16(0)
 	if format == formatCOM {
@@ -70,15 +70,15 @@ func unfilter(buf []byte, id, tag, format byte, limit int) error {
 	return nil
 }
 
-func unfilterPE(buf []byte, id, tag byte, limit int) error {
+func unfilter32(buf []byte, id, tag byte, limit int) error {
 	switch id {
 	case filterNone:
 		return nil
 	case filterCall32Tag:
 		restoreTargets32(buf, tag, false, false, limit)
-	case filterBoth32Tag:
+	case filterBoth32Tag, filterBranch32Tag:
 		restoreTargets32(buf, tag, true, false, limit)
-	case filterBranch32Tag, filterBranch32Wide:
+	case filterBranch32Wide:
 		restoreTargets32(buf, tag, true, true, limit)
 	default:
 		return ErrUnsupported

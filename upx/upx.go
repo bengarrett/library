@@ -1,10 +1,10 @@
-// Package upx decompresses MS-DOS executables (.COM, .SYS, and .EXE) and
-// 32-bit Windows PE executables/DLLs packed with UPX (Ultimate Packer for
-// eXecutables).
+// Package upx decompresses MS-DOS executables (.COM, .SYS, and .EXE),
+// 32-bit Windows PE executables/DLLs, and Intel Linux ELF binaries (i386 and
+// amd64) packed with UPX (Ultimate Packer for eXecutables).
 //
 // Format reference:
 //   - [Archive Team]
-//   - [UPX Source] (packhead.cpp, p_com.cpp, p_exe.cpp, pefile.cpp, compress_lzma.cpp)
+//   - [UPX Source] (packhead.cpp, p_com.cpp, p_exe.cpp, pefile.cpp, p_lx_elf.cpp, compress_lzma.cpp)
 //
 // [Archive Team]: https://fileformats.archiveteam.org/wiki/UPX
 // [UPX Source]: https://github.com/upx/upx
@@ -36,13 +36,16 @@ const (
 	checksumModulus = 251
 	smallHeaderSize = 22 // DOS .COM and .SYS header length
 	exeHeaderSize   = 27 // DOS .EXE header length
-	peHeaderSize    = 32 // Win32 PE header length
+	wideHeaderSize  = 32 // Win32 PE and Linux ELF header length
+	elfTrailerSize  = 4  // trailing overlay offset after Linux ELF header
 	minHeaderProbe  = 20
 
-	formatCOM     = 1
-	formatSYS     = 2
-	formatEXE     = 3
-	formatWin32PE = 9
+	formatCOM        = 1
+	formatSYS        = 2
+	formatEXE        = 3
+	formatWin32PE    = 9
+	formatLinuxELF32 = 12
+	formatLinuxELF64 = 22
 
 	// UPX compression method identifiers for UCL/NRV (revisions B, D, E with
 	// 8-, 16-, or 32-bit buffers) and LZMA.
@@ -57,10 +60,11 @@ const (
 	methodE16  = 10
 	methodLZMA = 14
 
-	maxOutput  = 16 << 20
-	scanWindow = 4096 // maximum distance to search for the UPX! header
-	byteShift  = 8
-	wordShift  = 16
+	maxOutput    = 16 << 20
+	maxImageSize = 64 << 20
+	scanWindow   = 4096 // maximum distance to search for the UPX! header
+	byteShift    = 8
+	wordShift    = 16
 )
 
 type header struct {
@@ -82,7 +86,8 @@ type header struct {
 }
 
 // IsEXE reports whether data appears to be a supported UPX-packed DOS
-// executable (.COM, .SYS, or .EXE) or Win32 PE executable/DLL.
+// executable (.COM, .SYS, or .EXE), Win32 PE executable/DLL, or Intel Linux
+// ELF binary (i386 or amd64).
 func IsEXE(data []byte) bool {
 	head, err := findHeader(data)
 	if err != nil {
@@ -91,7 +96,7 @@ func IsEXE(data []byte) bool {
 	return supportedMethod(head.method) && supportedFilter(head.filter, head.format)
 }
 
-// Open reads and decompresses the named UPX-packed DOS executable.
+// Open reads and decompresses the named UPX-packed executable.
 func Open(name string) ([]byte, error) {
 	f, err := os.Open(name)
 	if err != nil {
@@ -103,7 +108,7 @@ func Open(name string) ([]byte, error) {
 	return Read(f)
 }
 
-// Read reads and decompresses a UPX-packed DOS executable from r.
+// Read reads and decompresses a UPX-packed executable from r.
 func Read(r io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -112,8 +117,8 @@ func Read(r io.Reader) ([]byte, error) {
 	return Decompress(data)
 }
 
-// Decompress unpacks a UPX-packed DOS executable or Win32 PE executable/DLL
-// back into a standard runnable file.
+// Decompress unpacks a UPX-packed DOS executable, Win32 PE executable/DLL,
+// or Intel Linux ELF binary (i386 or amd64) back into a standard runnable file.
 func Decompress(data []byte) ([]byte, error) {
 	head, err := findHeader(data)
 	if err != nil {
@@ -122,8 +127,11 @@ func Decompress(data []byte) ([]byte, error) {
 	if head.version < minVersion || !supportedMethod(head.method) {
 		return nil, ErrUnsupported
 	}
-	if head.format == formatWin32PE {
+	switch head.format {
+	case formatWin32PE:
 		return unpackPE(data, head)
+	case formatLinuxELF32, formatLinuxELF64:
+		return unpackELF(data, head)
 	}
 	start := head.offset + head.size
 	end := start + head.packedSize
@@ -134,7 +142,7 @@ func Decompress(data []byte) ([]byte, error) {
 	if adler32.Checksum(packed) != head.packedChecksum {
 		return nil, ErrFormat
 	}
-	plain, err := inflate(packed, head)
+	plain, err := inflate(packed, head.plainSize, head.method)
 	if err != nil {
 		return nil, err
 	}
@@ -152,6 +160,11 @@ func Decompress(data []byte) ([]byte, error) {
 }
 
 func findHeader(data []byte) (header, error) {
+	if isELF(data) {
+		if head, ok := findELFHeader(data); ok {
+			return head, nil
+		}
+	}
 	limit := min(len(data), scanWindow)
 	search := data[:limit]
 	for {
@@ -188,8 +201,8 @@ func parseHeader(data []byte, offset int) (header, bool) {
 		return fillSmallHeader(head, raw)
 	case formatEXE:
 		return fillEXEHeader(head, raw)
-	case formatWin32PE:
-		return fillPEHeader(head, raw)
+	case formatWin32PE, formatLinuxELF32, formatLinuxELF64:
+		return fillWideHeader(head, raw)
 	default:
 		return zero, false
 	}
@@ -223,28 +236,36 @@ func fillEXEHeader(head header, raw []byte) (header, bool) {
 	return finishHeader(head)
 }
 
-func fillPEHeader(head header, raw []byte) (header, bool) {
-	if len(raw) < peHeaderSize {
+func fillWideHeader(head header, raw []byte) (header, bool) {
+	if len(raw) < wideHeaderSize {
 		var zero header
 		return zero, false
 	}
-	head.size = peHeaderSize
+	head.size = wideHeaderSize
 	head.plainSize = int(binary.LittleEndian.Uint32(raw[16:20]))
 	head.packedSize = int(binary.LittleEndian.Uint32(raw[20:24]))
 	head.fileSize = int(binary.LittleEndian.Uint32(raw[24:28]))
 	head.filter = raw[28]
 	head.filterTag = raw[29]
 	head.mru = raw[30]
-	head.validSum = validChecksum(raw[:peHeaderSize])
+	head.validSum = validChecksum(raw[:wideHeaderSize])
 	return finishHeader(head)
 }
 
 func finishHeader(head header) (header, bool) {
-	if !head.validSum || head.plainSize <= 0 || head.packedSize <= 0 || head.plainSize > maxOutput {
+	limit := maxOutput
+	if isWideFormat(head.format) {
+		limit = maxImageSize
+	}
+	if !head.validSum || head.plainSize <= 0 || head.packedSize <= 0 || head.plainSize > limit {
 		var zero header
 		return zero, false
 	}
 	return head, true
+}
+
+func isWideFormat(format byte) bool {
+	return format == formatWin32PE || format == formatLinuxELF32 || format == formatLinuxELF64
 }
 
 func validChecksum(raw []byte) bool {
@@ -263,28 +284,28 @@ func supportedMethod(method byte) bool {
 	return (method >= methodB32 && method <= methodE16) || method == methodLZMA
 }
 
-func inflate(data []byte, head header) ([]byte, error) {
-	switch head.method {
+func inflate(data []byte, plainSize int, method byte) ([]byte, error) {
+	switch method {
 	case methodB32:
-		return decodeNRV(data, head.plainSize, nrv.VariantB, nrv.Bits32)
+		return decodeNRV(data, plainSize, nrv.VariantB, nrv.Bits32)
 	case methodB8:
-		return decodeNRV(data, head.plainSize, nrv.VariantB, nrv.Bits8)
+		return decodeNRV(data, plainSize, nrv.VariantB, nrv.Bits8)
 	case methodB16:
-		return decodeNRV(data, head.plainSize, nrv.VariantB, nrv.Bits16)
+		return decodeNRV(data, plainSize, nrv.VariantB, nrv.Bits16)
 	case methodD32:
-		return decodeNRV(data, head.plainSize, nrv.VariantD, nrv.Bits32)
+		return decodeNRV(data, plainSize, nrv.VariantD, nrv.Bits32)
 	case methodD8:
-		return decodeNRV(data, head.plainSize, nrv.VariantD, nrv.Bits8)
+		return decodeNRV(data, plainSize, nrv.VariantD, nrv.Bits8)
 	case methodD16:
-		return decodeNRV(data, head.plainSize, nrv.VariantD, nrv.Bits16)
+		return decodeNRV(data, plainSize, nrv.VariantD, nrv.Bits16)
 	case methodE32:
-		return decodeNRV(data, head.plainSize, nrv.VariantE, nrv.Bits32)
+		return decodeNRV(data, plainSize, nrv.VariantE, nrv.Bits32)
 	case methodE8:
-		return decodeNRV(data, head.plainSize, nrv.VariantE, nrv.Bits8)
+		return decodeNRV(data, plainSize, nrv.VariantE, nrv.Bits8)
 	case methodE16:
-		return decodeNRV(data, head.plainSize, nrv.VariantE, nrv.Bits16)
+		return decodeNRV(data, plainSize, nrv.VariantE, nrv.Bits16)
 	case methodLZMA:
-		out, err := lzma.DecodeUPX(data, head.plainSize)
+		out, err := lzma.DecodeUPX(data, plainSize)
 		if errors.Is(err, lzma.ErrTruncated) {
 			return nil, ErrTruncated
 		}
