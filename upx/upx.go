@@ -1,9 +1,10 @@
-// Package upx decompresses MS-DOS executables (.COM, .SYS, and .EXE) packed
-// with UPX (Ultimate Packer for eXecutables) across UPX releases v1-v5.
+// Package upx decompresses MS-DOS executables (.COM, .SYS, and .EXE) and
+// 32-bit Windows PE executables/DLLs packed with UPX (Ultimate Packer for
+// eXecutables).
 //
 // Format reference:
 //   - [Archive Team]
-//   - [UPX Source] (packhead.cpp, p_com.cpp, p_exe.cpp, compress_lzma.cpp)
+//   - [UPX Source] (packhead.cpp, p_com.cpp, p_exe.cpp, pefile.cpp, compress_lzma.cpp)
 //
 // [Archive Team]: https://fileformats.archiveteam.org/wiki/UPX
 // [UPX Source]: https://github.com/upx/upx
@@ -35,11 +36,13 @@ const (
 	checksumModulus = 251
 	smallHeaderSize = 22 // DOS .COM and .SYS header length
 	exeHeaderSize   = 27 // DOS .EXE header length
+	peHeaderSize    = 32 // Win32 PE header length
 	minHeaderProbe  = 20
 
-	formatCOM = 1
-	formatSYS = 2
-	formatEXE = 3
+	formatCOM     = 1
+	formatSYS     = 2
+	formatEXE     = 3
+	formatWin32PE = 9
 
 	// UPX compression method identifiers for UCL/NRV (revisions B, D, E with
 	// 8-, 16-, or 32-bit buffers) and LZMA.
@@ -73,17 +76,19 @@ type header struct {
 	packedSize     int
 	fileSize       int
 	filter         byte
+	filterTag      byte
+	mru            byte
 	validSum       bool
 }
 
 // IsEXE reports whether data appears to be a supported UPX-packed DOS
-// executable (.COM, .SYS, or .EXE).
+// executable (.COM, .SYS, or .EXE) or Win32 PE executable/DLL.
 func IsEXE(data []byte) bool {
 	head, err := findHeader(data)
 	if err != nil {
 		return false
 	}
-	return supportedMethod(head.method) && head.filter <= filterBothBigEndian
+	return supportedMethod(head.method) && supportedFilter(head.filter, head.format)
 }
 
 // Open reads and decompresses the named UPX-packed DOS executable.
@@ -107,8 +112,8 @@ func Read(r io.Reader) ([]byte, error) {
 	return Decompress(data)
 }
 
-// Decompress unpacks a UPX-packed DOS .COM, .SYS, or .EXE executable back into
-// a standard runnable DOS file.
+// Decompress unpacks a UPX-packed DOS executable or Win32 PE executable/DLL
+// back into a standard runnable file.
 func Decompress(data []byte) ([]byte, error) {
 	head, err := findHeader(data)
 	if err != nil {
@@ -116,6 +121,9 @@ func Decompress(data []byte) ([]byte, error) {
 	}
 	if head.version < minVersion || !supportedMethod(head.method) {
 		return nil, ErrUnsupported
+	}
+	if head.format == formatWin32PE {
+		return unpackPE(data, head)
 	}
 	start := head.offset + head.size
 	end := start + head.packedSize
@@ -133,7 +141,7 @@ func Decompress(data []byte) ([]byte, error) {
 	if adler32.Checksum(plain) != head.plainChecksum {
 		return nil, ErrFormat
 	}
-	err = unfilter(plain, head.filter, head.format)
+	err = unfilter(plain, head.filter, head.filterTag, head.format, len(plain))
 	if err != nil {
 		return nil, err
 	}
@@ -177,29 +185,63 @@ func parseHeader(data []byte, offset int) (header, bool) {
 	head.packedChecksum = binary.LittleEndian.Uint32(raw[12:16])
 	switch format {
 	case formatCOM, formatSYS:
-		if len(raw) < smallHeaderSize {
-			return zero, false
-		}
-		head.size = smallHeaderSize
-		head.plainSize = int(binary.LittleEndian.Uint16(raw[16:18]))
-		head.packedSize = int(binary.LittleEndian.Uint16(raw[18:20]))
-		head.fileSize = head.plainSize
-		head.filter = raw[20]
-		head.validSum = validChecksum(raw[:smallHeaderSize])
+		return fillSmallHeader(head, raw)
 	case formatEXE:
-		if len(raw) < exeHeaderSize {
-			return zero, false
-		}
-		head.size = exeHeaderSize
-		head.plainSize = readUint24(raw[16:19])
-		head.packedSize = readUint24(raw[19:22])
-		head.fileSize = readUint24(raw[22:25])
-		head.filter = raw[25]
-		head.validSum = validChecksum(raw[:exeHeaderSize])
+		return fillEXEHeader(head, raw)
+	case formatWin32PE:
+		return fillPEHeader(head, raw)
 	default:
 		return zero, false
 	}
+}
+
+func fillSmallHeader(head header, raw []byte) (header, bool) {
+	if len(raw) < smallHeaderSize {
+		var zero header
+		return zero, false
+	}
+	head.size = smallHeaderSize
+	head.plainSize = int(binary.LittleEndian.Uint16(raw[16:18]))
+	head.packedSize = int(binary.LittleEndian.Uint16(raw[18:20]))
+	head.fileSize = head.plainSize
+	head.filter = raw[20]
+	head.validSum = validChecksum(raw[:smallHeaderSize])
+	return finishHeader(head)
+}
+
+func fillEXEHeader(head header, raw []byte) (header, bool) {
+	if len(raw) < exeHeaderSize {
+		var zero header
+		return zero, false
+	}
+	head.size = exeHeaderSize
+	head.plainSize = readUint24(raw[16:19])
+	head.packedSize = readUint24(raw[19:22])
+	head.fileSize = readUint24(raw[22:25])
+	head.filter = raw[25]
+	head.validSum = validChecksum(raw[:exeHeaderSize])
+	return finishHeader(head)
+}
+
+func fillPEHeader(head header, raw []byte) (header, bool) {
+	if len(raw) < peHeaderSize {
+		var zero header
+		return zero, false
+	}
+	head.size = peHeaderSize
+	head.plainSize = int(binary.LittleEndian.Uint32(raw[16:20]))
+	head.packedSize = int(binary.LittleEndian.Uint32(raw[20:24]))
+	head.fileSize = int(binary.LittleEndian.Uint32(raw[24:28]))
+	head.filter = raw[28]
+	head.filterTag = raw[29]
+	head.mru = raw[30]
+	head.validSum = validChecksum(raw[:peHeaderSize])
+	return finishHeader(head)
+}
+
+func finishHeader(head header) (header, bool) {
 	if !head.validSum || head.plainSize <= 0 || head.packedSize <= 0 || head.plainSize > maxOutput {
+		var zero header
 		return zero, false
 	}
 	return head, true
