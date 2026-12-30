@@ -49,14 +49,12 @@ func unpackPE(data []byte, head header) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	start := info.stubSec.RawOffset
-	end := start + head.packedSize
-	if start < 0 || end < start || end > len(data) || head.plainSize > maxImageSize {
+	if head.plainSize > maxImageSize {
 		return nil, ErrTruncated
 	}
-	packed := data[start:end]
-	if adler32.Checksum(packed) != head.packedChecksum {
-		return nil, ErrFormat
+	start, packed, err := locatePEPayload(data, head, info.stubSec.RawOffset)
+	if err != nil {
+		return nil, err
 	}
 	plain, err := inflate(packed, head)
 	if err != nil {
@@ -71,6 +69,26 @@ func unpackPE(data []byte, head header) ([]byte, error) {
 		return nil, err
 	}
 	return rebuildPE(data, info, plain)
+}
+
+func locatePEPayload(data []byte, head header, stubOffset int) (int, []byte, error) {
+	candidates := [2]int{stubOffset, head.offset + head.size}
+	inBounds := false
+	for _, start := range candidates {
+		end := start + head.packedSize
+		if start < 0 || end < start || end > len(data) {
+			continue
+		}
+		inBounds = true
+		packed := data[start:end]
+		if adler32.Checksum(packed) == head.packedChecksum {
+			return start, packed, nil
+		}
+	}
+	if !inBounds {
+		return 0, nil, ErrTruncated
+	}
+	return 0, nil, ErrFormat
 }
 
 func parseLayout(data []byte) (layout, error) {
